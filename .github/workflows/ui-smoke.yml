@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ui-smoke-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ui-smoke:
     runs-on: windows-latest

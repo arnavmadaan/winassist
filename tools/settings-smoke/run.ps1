@@ -64,7 +64,7 @@ Shot "00-before"
 
 Check "read personalisation" "personalization_get" '{}' "ok" { param($r) if ($r.result.theme.apps) { $true } else { "no theme in result" } }
 Check "dark mode" "theme_set" '{"mode":"dark"}' "ok" { param($r) if ((Reg $P AppsUseLightTheme) -eq 0 -and (Reg $P SystemUsesLightTheme) -eq 0) { $true } else { "registry still light" } }
-Check "accent colour" "accent_color_set" '{"color":"#E81123","show_on_start_and_taskbar":true,"show_on_title_bars":true}' "ok" { param($r) $v = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32](Reg $D AccentColor)), 0); if ($v -eq 0xFF2311E8) { $true } else { "AccentColor=0x{0:X8}" -f $v } }
+Check "accent colour" "accent_color_set" '{"color":"#E81123","show_on_start_and_taskbar":true,"show_on_title_bars":true}' "ok" { param($r) $v = [int64](Reg $D AccentColor); if ($v -lt 0) { $v += 4294967296 }; if ($v -eq 4280488424) { $true } else { "AccentColor=$v" } }
 Check "bad colour rejected" "accent_color_set" '{"color":"reddish"}' "reject" $null
 Check "wallpaper" "wallpaper_set" ("{""path"":""Pictures/winassist-test-wallpaper.png"",""style"":""fill""}") "ok" { param($r) $w = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; if ($w -like "*winassist-test-wallpaper.png") { $true } else { "WallPaper=$w" } }
 Check "wallpaper outside allowed folders rejected" "wallpaper_set" '{"path":"C:\\Windows\\System32\\cmd.exe"}' "reject" $null
