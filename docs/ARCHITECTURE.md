@@ -56,7 +56,7 @@ loop (max 16 steps):
 ## assistant-tools
 
 Each module exposes `register(&mut ToolRegistry)`. `default_registry()` wires
-all week-1 tools. Windows-only code is behind `#[cfg(windows)]` with a portable
+every tool. Windows-only code is behind `#[cfg(windows)]` with a portable
 fallback (or a clear "unsupported" error) so the crate builds and tests on Linux.
 
 | Module | Windows mechanism |
@@ -66,6 +66,19 @@ fallback (or a clear "unsupported" error) so the crate builds and tests on Linux
 | `alarms` | JSON store + in-process scheduler on tokio |
 | `scheduler` | `schtasks.exe /Create /XML` with generated Task Scheduler 1.2 XML (UTF-16) |
 | `system` | `sysinfo`, `dirs` (Known Folders) |
+| `personalize` | HKCU registry (`Themes\Personalize`, `DWM`, `Explorer\Accent`, `Explorer\Advanced`), `SystemParametersInfoW`, `SHAppBarMessage`, `WM_SETTINGCHANGE` broadcast |
+| `audio` | Core Audio `IMMDeviceEnumerator` / `IAudioEndpointVolume` (COM, MTA) |
+| `display` | WMI `WmiMonitorBrightness(Methods)` via a hidden PowerShell call; DDC/CI via `dxva2` |
+| `wifi` | Native Wifi `wlanapi` (scan, list, profile XML, connect/disconnect) |
+| `bluetooth` | WinRT `Windows.Devices.Enumeration` association endpoints, custom pairing |
+| `radios` | WinRT `Windows.Devices.Radios`; `ms-settings:` allowlist via `ShellExecuteExW` |
+| `winutil` | Windows-only helpers: HKCU get/set, setting-change broadcast, `ComGuard`, hidden helper processes |
+
+Blocking Windows calls (COM, WinRT `.join()`, WLAN) run inside
+`tokio::task::spawn_blocking`, each initialising COM for that thread with
+`ComGuard`. Every setter reads the old value first and returns it as
+`previous`, so the model can undo. `examples/tool.rs` runs a single tool
+without a model (used by CI).
 
 ## assistant-app
 
@@ -92,9 +105,8 @@ main thread (winit/egui)                 tokio runtime (2 workers)
 
 ## Where future weeks plug in
 
-* **Week 2 settings tools** become new modules in `assistant-tools` (same
-  `TypedTool` pattern, mostly registry + `SystemParametersInfoW` + WinRT
-  `Windows.Devices.Radios`/`WiFi`).
+* **Week 2 settings tools** (done): new modules in `assistant-tools`, see
+  [features/settings.md](features/settings.md).
 * **Week 3 remote access**: a `RemoteConfirmer` and a second front end that
   sends `Command`s and receives `UiEvent`s over an encrypted relay; the agent
   and tools don't change.
