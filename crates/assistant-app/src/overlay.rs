@@ -76,6 +76,9 @@ pub struct Overlay {
     /// requests that arrive after a stop (the aborted task can still emit one)
     /// are dropped.
     turn_open: bool,
+    /// "Allow for this task": approve the rest of this turn's Normal-risk
+    /// actions without asking. Never covers Dangerous actions or screenshots.
+    allow_task: bool,
     pos: Option<egui::Pos2>,
     had_focus: bool,
     frames: u32,
@@ -101,6 +104,7 @@ impl Overlay {
             replaced: false,
             confirms: VecDeque::new(),
             turn_open: false,
+            allow_task: false,
             pos: None,
             had_focus: false,
             frames: 0,
@@ -142,6 +146,7 @@ impl Overlay {
         self.items.clear();
         self.busy = false;
         self.turn_open = false;
+        self.allow_task = false;
         self.result = None;
         self.replaced = false;
         self.pos = None;
@@ -158,6 +163,7 @@ impl Overlay {
         self.pending = None;
         self.busy = false;
         self.turn_open = false;
+        self.allow_task = false;
         for (_, tx) in self.confirms.drain(..) {
             let _ = tx.send(false);
         }
@@ -248,6 +254,7 @@ impl Overlay {
             } => {
                 self.busy = false;
                 self.turn_open = false;
+                self.allow_task = false;
                 self.result = Some(QuickRes {
                     label,
                     text,
@@ -257,6 +264,7 @@ impl Overlay {
             OverlayEvent::QuickFailed(m) => {
                 self.busy = false;
                 self.turn_open = false;
+                self.allow_task = false;
                 self.items.push(OItem::Error(m));
             }
             OverlayEvent::Replaced { verified, note } => {
@@ -274,7 +282,9 @@ impl Overlay {
 
     /// An approval request from the overlay's agent.
     pub fn push_confirm(&mut self, req: ConfirmRequest, tx: oneshot::Sender<bool>) {
-        if self.turn_open {
+        if self.turn_open && self.allow_task && covered_by_task_allow(&req) {
+            let _ = tx.send(true);
+        } else if self.turn_open {
             self.confirms.push_back((req, tx));
         } else {
             let _ = tx.send(false);
@@ -310,6 +320,7 @@ impl Overlay {
             AgentEvent::TurnDone => {
                 self.busy = false;
                 self.turn_open = false;
+                self.allow_task = false;
                 // A finished or stopped turn can't use an approval any more.
                 for (_, tx) in self.confirms.drain(..) {
                     let _ = tx.send(false);
@@ -613,6 +624,7 @@ impl Overlay {
             return;
         };
         let mut decision = None;
+        let mut allow_task = false;
         egui::Frame::new()
             .fill(Color32::from_rgb(254, 243, 199))
             .corner_radius(8.0)
@@ -635,12 +647,33 @@ impl Overlay {
                     if ui.button("Deny").clicked() {
                         decision = Some(false);
                     }
+                    if covered_by_task_allow(req)
+                        && ui
+                            .button("Allow for this task")
+                            .on_hover_text("Also allow this task's other low-risk steps. Risky actions still ask.")
+                            .clicked()
+                    {
+                        decision = Some(true);
+                        allow_task = true;
+                    }
                 });
             });
         if let Some(d) = decision
             && let Some((_, tx)) = self.confirms.pop_front()
         {
             let _ = tx.send(d);
+        }
+        if allow_task {
+            self.allow_task = true;
+            // Anything else already waiting that the allowance covers goes through.
+            let waiting: Vec<_> = self.confirms.drain(..).collect();
+            for (req, tx) in waiting {
+                if covered_by_task_allow(&req) {
+                    let _ = tx.send(true);
+                } else {
+                    self.confirms.push_back((req, tx));
+                }
+            }
         }
     }
 
@@ -774,5 +807,57 @@ impl Overlay {
             })
             .chain(self.result.as_ref().map(|r| (false, r.text.clone())))
             .collect()
+    }
+}
+
+/// Which approvals "Allow for this task" may answer: Normal-risk actions only.
+/// Dangerous actions (send, delete, pay, …) and screenshots always ask.
+fn covered_by_task_allow(req: &ConfirmRequest) -> bool {
+    req.risk != Risk::Dangerous && req.tool != "screen_screenshot"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(tool: &str, risk: Risk) -> ConfirmRequest {
+        ConfirmRequest {
+            tool: tool.into(),
+            summary: String::new(),
+            risk,
+            args: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn task_allowance_never_covers_dangerous_or_screenshots() {
+        assert!(covered_by_task_allow(&req("input_click_at", Risk::Normal)));
+        assert!(!covered_by_task_allow(&req("ui_click", Risk::Dangerous)));
+        assert!(!covered_by_task_allow(&req(
+            "screen_screenshot",
+            Risk::Normal
+        )));
+    }
+
+    #[test]
+    fn approvals_after_a_stop_are_denied() {
+        let mut o = Overlay::new("English".into());
+        let (tx, rx) = oneshot::channel();
+        o.push_confirm(req("ui_click", Risk::Normal), tx);
+        assert_eq!(rx.blocking_recv(), Ok(false));
+        assert!(o.confirms.is_empty());
+    }
+
+    #[test]
+    fn allow_for_this_task_auto_approves_normal_only() {
+        let mut o = Overlay::new("English".into());
+        o.turn_open = true;
+        o.allow_task = true;
+        let (tx, rx) = oneshot::channel();
+        o.push_confirm(req("input_type", Risk::Normal), tx);
+        assert_eq!(rx.blocking_recv(), Ok(true));
+        let (tx, _rx) = oneshot::channel();
+        o.push_confirm(req("ui_click", Risk::Dangerous), tx);
+        assert_eq!(o.confirms.len(), 1);
     }
 }

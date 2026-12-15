@@ -96,3 +96,46 @@ impl UiaThread {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread() -> UiaThread {
+        UiaThread::start(
+            Arc::new(Mutex::new(RefTable::default())),
+            std::process::id(),
+        )
+        .expect("UIA starts")
+    }
+
+    /// A hung request (a frozen target app) times out, and the next request
+    /// runs on a fresh thread instead of queueing behind the hung one.
+    #[tokio::test]
+    async fn hung_request_times_out_and_thread_recovers() {
+        let t = thread();
+        let started = std::time::Instant::now();
+        let r = t
+            .call(300, |_| {
+                std::thread::sleep(Duration::from_secs(5));
+                Ok(())
+            })
+            .await;
+        assert!(matches!(r, Err(ScreenError::Timeout(300))), "{r:?}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let ok = t.call(2000, |_| Ok(42)).await;
+        assert_eq!(ok.unwrap(), 42);
+    }
+
+    /// A panic inside a request is contained; the thread keeps serving.
+    #[tokio::test]
+    async fn panic_is_contained() {
+        let t = thread();
+        let r: ScreenResult<()> = t.call(2000, |_| panic!("boom")).await;
+        assert!(r.is_err());
+        assert_eq!(
+            t.call(2000, |_| Ok("still here")).await.unwrap(),
+            "still here"
+        );
+    }
+}
