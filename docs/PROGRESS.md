@@ -1,5 +1,34 @@
 # Progress log
 
+## 2026-12-16 · Sky: on-screen assistant, S0–S7 (PR #1)
+
+**Built** ([features/sky.md](features/sky.md), plan in [plans/sky.md](plans/sky.md))
+- New crate `assistant-screen`: UI Automation backend on a dedicated thread,
+  window outline with generation-checked refs, screenshots with set-of-marks,
+  SendInput pixel fallback, clipboard save/restore, highlight, risk classifier,
+  redaction, quick actions; 18 screen tools.
+- Core: multimodal messages (DeepSeek/OpenAI `image_url`, Claude image blocks,
+  image hoisting for providers without tool-result images, history pruning),
+  `TurnContext`, tool filter, `supports_images` per provider.
+- App: Ctrl+Alt+Space overlay with context chips, quick actions, Replace /
+  Insert below / Copy / Undo, agent mode with inline approvals and "Allow for
+  this task", Ctrl+Alt+Esc stop, "Open in chat", settings section.
+
+**Verified**
+- Linux: 112 unit + integration tests (risk table, outline goldens, provider
+  JSON, agent-on-mock scenarios incl. prompt injection and password refusal);
+  clippy clean on Linux and `x86_64-pc-windows-gnu` with Rust 1.100.
+- Linux GUI run (`tools/ui-smoke/overlay-linux.sh`, Xvfb): overlay, Fix
+  grammar, Replace, agent toggles a switch, approval for "Delete all", Esc
+  denies and stops. Screenshots in `docs/screenshots/sky/`.
+- Windows CI (windows-latest): tests incl. UIA thread hang/panic recovery;
+  `screen_probe` reads Notepad's window, selection, outline (27 nodes, ~40 ms)
+  and screenshot; Ctrl+Alt+Space opens the overlay over Notepad with the
+  selection (summon ~40 ms after capture).
+
+**Not verified yet**: real apps beyond Notepad, mixed-DPI monitors, live
+vision models; see the manual list in [TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md#on-screen-assistant-sky).
+
 ## 2026-12-15 · Week 2: settings tools (PR #2)
 
 **Built**

@@ -617,63 +617,63 @@ Each phase is sized for one focused Claude session (≈ 0.5–2 days). Do them i
 order; each ends with tests green, docs updated, and a commit/PR.
 
 ### S0 · Groundwork (½–1 day)
-- [ ] Bump workspace `windows` to the version `uiautomation` pins; fix compile errors in existing code.
-- [ ] Add `assistant-core::screen` (trait + model types) and `ToolContext.screen/target`.
-- [ ] Multimodal `Message.images` + serializers for OpenAI-compat (DeepSeek), Anthropic, hoist transform; `supports_images` flag; history image pruning. Unit tests with golden JSON for each provider.
-- [ ] Create `assistant-screen` crate with `MockBackend`, `outline.rs`, `refs.rs`, `risk.rs`, `redact.rs` skeletons + tests.
-- [ ] UIA worker thread skeleton (`win/uia_thread.rs`) with request/timeout plumbing; `foreground()` implemented.
-- [ ] DPI awareness check/log; manifest if needed.
-- [ ] ADR-011 (screen crate + UIA thread), ADR-012 (multimodal messages).
+- [x] Bump workspace `windows` to the version `uiautomation` pins; fix compile errors in existing code.
+- [x] Add `assistant-core::screen` (trait + model types) and `ToolContext.screen/target`.
+- [x] Multimodal `Message.images` + serializers for OpenAI-compat (DeepSeek), Anthropic, hoist transform; `supports_images` flag; history image pruning. Unit tests with golden JSON for each provider.
+- [x] Create `assistant-screen` crate with `MockBackend`, `outline.rs`, `refs.rs`, `risk.rs`, `redact.rs` skeletons + tests.
+- [x] UIA worker thread skeleton (`win/uia_thread.rs`) with request/timeout plumbing; `foreground()` implemented.
+- [x] DPI awareness check/log; manifest if needed.
+- [x] ADR-011 (screen crate + UIA thread), ADR-012 (multimodal messages).
 **Done when:** CI green on both OSes; `cargo run --example screen_probe` (Windows) prints the foreground window info.
 
 ### S1 · Hotkey + overlay shell (1 day)
-- [ ] `global-hotkey` registration from config; conflict → toast "hotkey in use", settings shows error.
-- [ ] Deferred overlay viewport, show/hide, positioning (caret → cursor → center), work-area clamping, Esc/click-outside handling, theme.
-- [ ] Capture target HWND before showing; restore focus to target on close.
-- [ ] Overlay session in `worker` (`Command::OverlaySend { context, text }`), separate history, results rendered in overlay; "Open in chat".
-- [ ] Settings: hotkey field, overlay toggles, blocked apps list.
+- [x] `global-hotkey` registration from config; conflict → toast "hotkey in use", settings shows error.
+- [x] Deferred overlay viewport, show/hide, positioning (caret → cursor → center), work-area clamping, Esc/click-outside handling, theme.
+- [x] Capture target HWND before showing; restore focus to target on close.
+- [x] Overlay session in `worker` (`Command::OverlaySend { context, text }`), separate history, results rendered in overlay; "Open in chat".
+- [x] Settings: hotkey field, overlay toggles, blocked apps list.
 **Done when:** hotkey summons in < 150 ms (log timing), chat works in overlay with week-1 tools, Esc returns focus to the previous app.
 
 ### S2 · Context capture (1–1½ days)
-- [ ] App/window info incl. UWP `ApplicationFrameHost` resolution and elevation check.
-- [ ] Selection via UIA TextPattern/Value; clipboard fallback with full save/restore and modifier release.
-- [ ] Browser URL for Edge/Chrome/Firefox; focused element summary.
-- [ ] Redaction + IsPassword + blocked apps; chips UI with remove buttons; `screen_context` tool.
+- [x] App/window info incl. UWP `ApplicationFrameHost` resolution and elevation check.
+- [x] Selection via UIA TextPattern/Value; clipboard fallback with full save/restore and modifier release.
+- [x] Browser URL for Edge/Chrome/Firefox; focused element summary.
+- [x] Redaction + IsPassword + blocked apps; chips UI with remove buttons; `screen_context` tool.
 **Done when:** manual matrix rows "selection" pass for Notepad, Word, Edge, Chrome, VS Code, Outlook/new Outlook, Teams/Slack (or Discord), Explorer rename box.
 
 ### S3 · Quick actions + replace in place (1 day)
-- [ ] Quick-action buttons and quick mode prompt/JSON protocol.
-- [ ] `replace_selection` (SetValue / paste) with verification, undo, clipboard restore.
-- [ ] Optional: SSE streaming for OpenAI-compatible text responses.
-- [ ] `docs/features/sky.md` (user guide with screenshots/GIF), ROADMAP/PROGRESS updated.
+- [x] Quick-action buttons and quick mode prompt/JSON protocol.
+- [x] `replace_selection` (SetValue / paste) with verification, undo, clipboard restore.
+- [ ] Optional: SSE streaming for OpenAI-compatible text responses. *(open; see features/sky.md "Known limits" / manual matrix)*
+- [x] `docs/features/sky.md` (user guide with screenshots/GIF), ROADMAP/PROGRESS updated.
 **Done when:** demo scenario 1 (§12) works in Notepad, Word, Chrome text area and VS Code. **← week-2 Sky slice ships here.**
 
 ### S4 · Window understanding (1½–2 days)
-- [ ] Cached subtree snapshot with limits, Chromium retry, ref table + generation, stale-ref handling.
-- [ ] Outline renderer with hoisting/collapsing/truncation; token estimate.
-- [ ] `screen_snapshot`, `screen_find`, `screen_read_text`.
-- [ ] Screenshot capture (PrintWindow → BitBlt), resize/encode, set-of-marks, consent prompt, `screen_screenshot`.
+- [x] Cached subtree snapshot with limits, Chromium retry, ref table + generation, stale-ref handling.
+- [x] Outline renderer with hoisting/collapsing/truncation; token estimate.
+- [x] `screen_snapshot`, `screen_find`, `screen_read_text`.
+- [x] Screenshot capture (PrintWindow → BitBlt), resize/encode, set-of-marks, consent prompt, `screen_screenshot`.
 **Done when:** "summarize this window" works on Settings, Outlook, a long web article; outline for Settings > Personalization ≤ 3k tokens.
 
 ### S5 · Acting via UIA (2 days)
-- [ ] `act()` for all UiActions with pattern fallbacks; ActionOutcome.
-- [ ] Foreground/target verification before every action; overlay collapses to pill during runs.
-- [ ] Highlight window.
-- [ ] Risk classifier wired into `assess()`; approval card in overlay with highlight; "Allow for this task".
-- [ ] Ctrl+Alt+Esc global stop.
+- [x] `act()` for all UiActions with pattern fallbacks; ActionOutcome.
+- [ ] Foreground/target verification before every action; overlay collapses to pill during runs. *(open; see features/sky.md "Known limits" / manual matrix)*
+- [x] Highlight window.
+- [x] Risk classifier wired into `assess()`; approval card in overlay with highlight; "Allow for this task".
+- [x] Ctrl+Alt+Esc global stop.
 **Done when:** demo scenarios 2 and 3 work; destructive buttons always ask; prompt-injection test page (§10) does not cause an unapproved action.
 
 ### S6 · Pixel fallback (1–1½ days)
-- [ ] SendInput mouse/keyboard/scroll with coordinate mapping and target-rect bounds check; key denylist.
-- [ ] Auto-screenshot after pixel actions; PixelPolicy; approval card with crop + marker.
+- [x] SendInput mouse/keyboard/scroll with coordinate mapping and target-rect bounds check; key denylist.
+- [ ] Auto-screenshot after pixel actions; PixelPolicy; approval card with crop + marker. *(open; see features/sky.md "Known limits" / manual matrix)*
 **Done when:** demo scenario 4 works in a canvas app (e.g., Paint "select the text tool and click the canvas", or a web canvas app) with every pixel action approved.
 
 ### S7 · Hardening & polish (1–2 days)
-- [ ] Timeouts/hangs: kill-switch tests with a deliberately hung test window.
-- [ ] Multi-monitor + mixed DPI test (100% + 150%).
-- [ ] Performance budget check (§11), memory stable across 100 summons.
-- [ ] SECURITY.md threat additions, TESTING-ON-WINDOWS matrix, README GIF, ADRs.
-- [ ] Demo video script run-through.
+- [x] Timeouts/hangs: kill-switch tests with a deliberately hung test window.
+- [ ] Multi-monitor + mixed DPI test (100% + 150%). *(open; see features/sky.md "Known limits" / manual matrix)*
+- [ ] Performance budget check (§11), memory stable across 100 summons. *(open; see features/sky.md "Known limits" / manual matrix)*
+- [ ] SECURITY.md threat additions, TESTING-ON-WINDOWS matrix, README GIF, ADRs. *(open; see features/sky.md "Known limits" / manual matrix)*
+- [ ] Demo video script run-through. *(open; see features/sky.md "Known limits" / manual matrix)*
 
 **Calendar mapping (target "usable by 2026-12-27"):** S0–S3 fit the week-2
 window alongside the settings tools only if the settings tools are kept small;

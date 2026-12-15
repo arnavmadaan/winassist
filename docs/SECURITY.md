@@ -24,6 +24,25 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Wallpaper used to read arbitrary files | `wallpaper_set` only accepts image files inside allowed folders (or `C:\Windows\Web`). |
 | Malformed model output | Arguments are deserialised into typed structs; invalid JSON or schema mismatches become error results the model sees, never partial execution. |
 
+## On-screen assistant
+
+The overlay and screen tools read other apps' windows and can act in them, so
+everything on screen is treated as untrusted input. Design: [features/sky.md](features/sky.md),
+[plans/sky.md](plans/sky.md) §8.
+
+| Threat | Mitigation |
+|---|---|
+| Prompt injection from a web page, email or document on screen | Screen content goes to the model inside `<screen untrusted="true">` / `<selection untrusted="true">` tags and the system prompt says it is data. More importantly, every consequential action is classified from the *real* element (name, role, app), not from what the model says, and asks first. Test page: `tools/test-pages/prompt-injection.html`. |
+| Model clicks a destructive button | `risk.rs` classifies by whole words in the element name, automation id (camelCase split) and help text: delete, remove, send, submit, pay, purchase, transfer, uninstall, format drive, … plus Hindi/Spanish/French/German equivalents → Dangerous. Enter in a chat/mail composer (Teams, Slack, WhatsApp, Outlook, Gmail, …) counts as Send. |
+| Approval fatigue / one approval turning into many | "Allow for this task" covers Normal-risk steps only, never Dangerous ones or screenshots, and ends with the turn. Stopping denies any open card; late approvals after a stop are dropped. |
+| Typing into a password field | Refused outright; password values are never read, put in outlines, or matched by `screen_find`. |
+| Secrets on screen sent to the provider | Outline, selection and context text pass through `redact.rs` (API keys, tokens, JWTs, PEM blocks, Luhn-valid card numbers, long random blobs → «redacted»). Screenshots can't be redacted, so each overlay session asks before its first screenshot and screenshots can be turned off. |
+| Password managers and other sensitive apps | Blocked-apps list (1Password, KeePass, Bitwarden, Dashlane, LastPass by default): no context capture, no actions. |
+| Acting on the wrong window | Refs are generation-checked (stale refs are errors, not guesses); pixel actions check the point lies inside the target window and verify it is in the foreground first; the target window's elevation is checked (UIPI) and elevated windows are refused. |
+| Runaway or hung automation | Every UIA call has a timeout on a dedicated thread that is replaced if an app hangs; Ctrl+Alt+Esc, Esc and Stop abort the agent task and set a stop flag that typing checks between characters; the overlay agent is capped at 24 steps. |
+| Dangerous key chords | Win+L and Ctrl+Alt+Del are refused; Alt+F4, any Win combination and Ctrl+Shift+Esc need approval. |
+| Clipboard leakage | The Ctrl+C fallback saves and restores the whole clipboard and marks its transient data as excluded from clipboard history and cloud clipboard. Edit controls are read with `EM_GETSEL` first so the clipboard isn't touched. |
+
 ## Known gaps (tracked)
 
 * Toasts are attributed to PowerShell's AppUserModelID until we ship an
