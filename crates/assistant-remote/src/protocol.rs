@@ -1,7 +1,8 @@
 //! Messages inside the encrypted channel (JSON, tagged by `t`).
 
 use assistant_core::AgentEvent;
-use assistant_core::policy::Risk;
+use assistant_core::config::{ProviderProfile, RemoteSettings};
+use assistant_core::policy::{Policy, Risk};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,7 +32,95 @@ pub enum PhoneMsg {
     },
     /// Remote input (only honoured when "allow control" is on).
     Input(InputEvent),
+    /// Run one settings tool directly, without the model (phone Settings
+    /// screen). Only tools in [`PHONE_TOOLS`] are accepted; the normal risk
+    /// assessment and approval rules still apply.
+    Tool {
+        req: u64,
+        name: String,
+        #[serde(default)]
+        args: Value,
+    },
+    /// A picture from the phone to use as the wallpaper (base64 JPEG/PNG).
+    Wallpaper {
+        req: u64,
+        data: String,
+        #[serde(default)]
+        style: Option<String>,
+    },
+    /// Ask for the WinAssist settings.
+    GetConfig,
+    /// Change the WinAssist settings (phone access settings excluded).
+    SetConfig {
+        config: ConfigUpdate,
+    },
     Ping,
+}
+
+/// Tools the phone Settings screen may call directly.
+pub const PHONE_TOOLS: &[&str] = &[
+    "personalization_get",
+    "wallpaper_list",
+    "wallpaper_set",
+    "theme_set",
+    "accent_color_set",
+    "taskbar_set",
+    "volume_get",
+    "volume_set",
+    "brightness_get",
+    "brightness_set",
+    "wifi_list",
+    "wifi_connect",
+    "wifi_disconnect",
+    "bluetooth_list",
+    "bluetooth_pair",
+    "bluetooth_unpair",
+    "radio_set",
+    "settings_open",
+];
+
+/// Largest wallpaper a phone may send (decoded bytes).
+pub const MAX_WALLPAPER_BYTES: usize = 6 * 1024 * 1024;
+
+/// WinAssist settings as shown on the phone. API keys are never sent; only
+/// whether one is saved.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConfigView {
+    pub provider: ProviderProfile,
+    pub has_key: bool,
+    pub providers: Vec<ProviderInfo>,
+    pub policy: Policy,
+    pub allowed_roots: Vec<String>,
+    pub close_to_tray: bool,
+    /// Read-only on the phone: these can only be changed on the PC.
+    pub remote: RemoteSettings,
+    pub tools: Vec<ToolInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProviderInfo {
+    pub kind: assistant_core::llm::ProviderKind,
+    pub label: String,
+    pub base_url: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolInfo {
+    pub name: String,
+    pub description: String,
+}
+
+/// What a phone may change. Phone-access settings are deliberately absent.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConfigUpdate {
+    pub provider: ProviderProfile,
+    pub policy: Policy,
+    pub allowed_roots: Vec<String>,
+    pub close_to_tray: bool,
+    /// A new API key for `provider.kind` (write-only).
+    #[serde(default)]
+    pub api_key: Option<String>,
 }
 
 /// Coordinates are normalised to 0..1 of the primary screen.
@@ -132,6 +221,25 @@ pub enum PcMsg {
     ScreenError {
         text: String,
     },
+    /// Result of a [`PhoneMsg::Tool`] or [`PhoneMsg::Wallpaper`] request.
+    ToolResult {
+        req: u64,
+        name: String,
+        ok: bool,
+        /// The tool's JSON output, or `{"error": "..."}`.
+        output: Value,
+    },
+    /// Current WinAssist settings (after a GetConfig or any change).
+    Config {
+        config: Box<ConfigView>,
+        /// Who changed it ("PC" or a phone name); absent for a plain read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changed_by: Option<String>,
+    },
+    /// A SetConfig was rejected.
+    ConfigError {
+        text: String,
+    },
     Pong,
 }
 
@@ -180,6 +288,9 @@ impl PcMsg {
                 | Self::ScreenError { .. }
                 | Self::Pong
                 | Self::Hello { .. }
+                | Self::ToolResult { .. }
+                | Self::Config { .. }
+                | Self::ConfigError { .. }
         )
     }
 }
@@ -228,6 +339,40 @@ mod tests {
             }
         );
         assert!(serde_json::from_value::<PhoneMsg>(json!({"t": "rm_rf"})).is_err());
+        let m: PhoneMsg = serde_json::from_value(
+            json!({"t": "tool", "req": 7, "name": "theme_set", "args": {"mode": "dark"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            m,
+            PhoneMsg::Tool {
+                req: 7,
+                name: "theme_set".into(),
+                args: json!({"mode": "dark"})
+            }
+        );
+        let m: PhoneMsg = serde_json::from_value(json!({"t": "get_config"})).unwrap();
+        assert_eq!(m, PhoneMsg::GetConfig);
+        // A phone can't smuggle phone-access settings into a config update:
+        // unknown fields are ignored and ConfigUpdate has no `remote`.
+        let m: PhoneMsg = serde_json::from_value(json!({"t": "set_config", "config": {
+            "provider": {"kind": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-flash"},
+            "policy": {}, "allowed_roots": [], "close_to_tray": true,
+            "remote": {"allow_control": true}
+        }}))
+        .unwrap();
+        let PhoneMsg::SetConfig { config } = m else {
+            panic!()
+        };
+        assert!(config.api_key.is_none());
+        assert!(
+            !serde_json::to_string(&config)
+                .unwrap()
+                .contains("allow_control")
+        );
+        for t in PHONE_TOOLS {
+            assert!(!t.starts_with("files_") && !t.starts_with("process"));
+        }
         let out = serde_json::to_value(PcMsg::Confirm {
             id: 1,
             tool: "files_delete".into(),

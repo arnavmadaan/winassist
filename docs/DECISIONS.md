@@ -185,3 +185,24 @@ compiled only into debug builds (`cfg(debug_assertions)`).
 **Why:** lets CI pair a headless browser with the real app without clicking
 the QR dialog, while release builds have no way to mint a token except the
 on-screen button.
+
+## ADR-028 · Phone settings run tools directly, not through the model (2026-12-16)
+**Choice:** the phone Settings screen sends `tool` requests that the worker
+runs with the same assess → policy → approval path as a model call, limited
+to an allowlist of settings tools (`PHONE_TOOLS`). WinAssist's own settings
+are edited with `get_config`/`set_config`; the update type has no phone-access
+fields.
+**Why:** a settings switch should be instant and deterministic, and should
+work without an API key or tokens. Reusing the tools keeps one
+implementation and one safety model. Keeping phone-access settings PC-only
+means a paired phone can't escalate itself (for example turn on mouse
+control or switch off "ask before every change from a phone").
+
+## ADR-029 · Announce a quick tunnel only once it resolves (2026-12-16)
+**Choice:** after `cloudflared` prints the address, WinAssist checks it over
+DNS-over-HTTPS (cloudflare-dns.com) and fetches the manifest through it
+before reporting *Online*.
+**Why:** the first Windows CI run showed the phone getting
+`ERR_NAME_NOT_RESOLVED` when it opened the link immediately. Asking the OS
+resolver too early could also cache a negative answer, hence DoH first.
+

@@ -6,7 +6,7 @@ use crate::policy::Policy;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderProfile {
     pub kind: ProviderKind,
     pub base_url: String,

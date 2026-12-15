@@ -44,7 +44,7 @@ const tools = new Map(), confirms = new Map();
 
 function toast(t, ms = 2500) { const e = $("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.add("hidden"), ms); }
 function status(s) { $("dot").className = "dot " + s; }
-function enable(on) { for (const id of ["input", "sendBtn", "newBtn", "screenBtn"]) $(id).disabled = !on; }
+function enable(on) { for (const id of ["input", "sendBtn", "newBtn", "screenBtn", "setBtn"]) $(id).disabled = !on; }
 function scroll() { const c = $("chat"); c.scrollTop = c.scrollHeight; }
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; if (text !== undefined) d.textContent = text; $("chat").appendChild(d); scroll(); return d; }
 
@@ -126,6 +126,7 @@ function onMsg(m) {
     case "chat_cleared": $("chat").textContent = ""; tools.clear(); confirms.clear(); break;
     case "frame": showFrame(m); break;
     case "screen_error": toast(m.text, 4000); break;
+    case "tool_result": case "config": case "config_error": if (window.onSettingsMsg) window.onSettingsMsg(m); break;
   }
 }
 
@@ -141,9 +142,11 @@ function showConfirm(m) {
   allow.onclick = () => send({ t: "approve", id: m.id, allow: true });
   row.append(deny, allow); d.append(h, s, row);
   confirms.set(m.id, d);
+  if (window.settingsConfirm) window.settingsConfirm(m);
   if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
 }
 function resolveConfirm(m) {
+  if (window.settingsConfirmDone) window.settingsConfirmDone(m);
   const d = confirms.get(m.id); if (!d) return;
   const row = d.querySelector(".row"); if (row) row.remove();
   const done = document.createElement("div"); done.className = "done"; done.textContent = (m.allow ? "Allowed" : "Denied") + " on " + m.by;

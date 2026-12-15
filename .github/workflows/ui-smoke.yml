@@ -74,7 +74,7 @@ jobs:
           if [ "$REF" = "main" ]; then BR=ui-screenshots; else BR="ui-screenshots-$(echo "$REF" | tr '/' '-')"; fi
           mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
           for d in settings phone; do
-            if [ -d "screenshots/$d" ]; then mkdir -p "/tmp/pub/$d" && cp "screenshots/$d"/* "/tmp/pub/$d/"; fi
+            if [ -d "screenshots/$d" ]; then mkdir -p "/tmp/pub/$d" && cp -r "screenshots/$d"/* "/tmp/pub/$d/"; fi
           done
           cd /tmp/pub
           printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
@@ -87,6 +87,8 @@ jobs:
           if [ -d phone ]; then
             printf '\n# Phone access (week 3)\n' >> README.md
             for f in phone/*.png; do printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
+            [ -f phone/settings-checks.md ] && printf '\n# Phone Settings screen\n\n| check | pass |\n|---|---|\n' >> README.md && cat phone/settings-checks.md >> README.md
+            for f in phone/settings/*.png; do [ -f "$f" ] && printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
           fi
           git init -q -b "$BR"
                     git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"

@@ -10,6 +10,7 @@ pub mod hub;
 pub mod pairing;
 pub mod protocol;
 pub mod server;
+pub mod settings;
 pub mod testpattern;
 pub mod tunnel;
 #[cfg(windows)]

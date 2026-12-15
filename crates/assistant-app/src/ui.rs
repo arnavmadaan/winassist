@@ -161,6 +161,15 @@ impl App {
                     self.items.clear();
                     self.busy = false;
                 }
+                UiEvent::ConfigChanged { cfg, device } => {
+                    self.items
+                        .push(Item::Notice(format!("Settings changed from {device}.")));
+                    if let Some(d) = self.settings.as_mut() {
+                        d.cfg = (*cfg).clone();
+                        d.status = format!("Changed from {device}.");
+                    }
+                    self.cfg = *cfg;
+                }
                 UiEvent::Refresh => {}
                 UiEvent::AlarmFired(a) => {
                     crate::notify::alarm(&a);
@@ -678,6 +687,7 @@ impl App {
                 Err(e) => d.status = format!("Could not save: {e}"),
             }
             self.remote.apply(&cfg.remote, &cfg.provider.model);
+            self.remote.set_config(&cfg, Some("PC"));
             self.cfg = cfg.clone();
             let _ = self.cmd.send(Command::UpdateConfig(Box::new(cfg)));
         }

@@ -2,11 +2,12 @@
 //! bridges phone messages into the chat worker.
 
 use crate::worker::{Command, UiEvent, UiSink};
-use assistant_core::config::{RemoteSettings, RemoteTransport};
+use assistant_core::ToolRegistry;
+use assistant_core::config::{Config, RemoteSettings, RemoteTransport};
 use assistant_remote::crypto::{KeyPair, b64, unb64};
 use assistant_remote::hub::{Hub, Inbound};
 use assistant_remote::pairing::{Device, Pairing};
-use assistant_remote::protocol::{PcMsg, PhoneMsg};
+use assistant_remote::protocol::{ConfigView, PcMsg, PhoneMsg, ToolInfo};
 use assistant_remote::server::{ServerState, serve};
 use assistant_remote::tunnel::{Tunnel, TunnelState};
 use std::path::PathBuf;
@@ -28,6 +29,9 @@ pub struct Remote {
     server_error: Arc<Mutex<Option<String>>>,
     handle: tokio::runtime::Handle,
     data_dir: PathBuf,
+    /// The saved settings, for the phone Settings screen.
+    config: Mutex<Config>,
+    tools: Mutex<Vec<ToolInfo>>,
 }
 
 const KEY_TARGET: &str = "WinAssist/phone-pairing-key";
@@ -98,8 +102,47 @@ impl Remote {
             server_error: Arc::new(Mutex::new(None)),
             handle,
             data_dir,
+            config: Mutex::new(Config::default()),
+            tools: Mutex::new(vec![]),
         });
         (r, inbox)
+    }
+
+    pub fn set_tools(&self, registry: &ToolRegistry) {
+        let mut tools: Vec<ToolInfo> = registry
+            .names()
+            .filter_map(|n| registry.get(n))
+            .map(|t| {
+                let s = t.spec();
+                ToolInfo {
+                    name: s.name,
+                    description: s.description,
+                }
+            })
+            .collect();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        *self.tools.lock().unwrap() = tools;
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.lock().unwrap().clone()
+    }
+
+    pub fn config_view(&self) -> ConfigView {
+        let cfg = self.config();
+        let has_key = crate::secrets::get(cfg.provider.kind).is_some();
+        assistant_remote::settings::view(&cfg, has_key, &self.tools.lock().unwrap())
+    }
+
+    /// Remember the saved settings and, when `changed_by` is set, tell the phones.
+    pub fn set_config(&self, cfg: &Config, changed_by: Option<&str>) {
+        *self.config.lock().unwrap() = cfg.clone();
+        if let Some(by) = changed_by {
+            self.hub.publish(PcMsg::Config {
+                config: Box::new(self.config_view()),
+                changed_by: Some(by.into()),
+            });
+        }
     }
 
     /// Start, restart or stop to match the settings.
@@ -258,6 +301,78 @@ pub async fn bridge(
                 let _ = cmd.send(Command::NewChat);
                 hub.publish(PcMsg::ChatCleared);
                 sink.send(UiEvent::ChatCleared);
+            }
+            PhoneMsg::GetConfig => hub.publish(PcMsg::Config {
+                config: Box::new(remote.config_view()),
+                changed_by: None,
+            }),
+            PhoneMsg::SetConfig { config } => {
+                let current = remote.config();
+                let known: Vec<String> = remote
+                    .tools
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t.name.clone())
+                    .collect();
+                let result = config.apply_to(&current, &known).and_then(|new| {
+                    if let Some(k) = &config.api_key {
+                        crate::secrets::set(new.provider.kind, k.trim())
+                            .map_err(|e| format!("Could not save the key: {e}"))?;
+                    }
+                    new.save()
+                        .map_err(|e| format!("Could not save settings: {e}"))?;
+                    Ok(new)
+                });
+                match result {
+                    Ok(new) => {
+                        tracing::info!(device = %device, "settings changed from a phone");
+                        remote.apply(&new.remote, &new.provider.model);
+                        remote.set_config(&new, Some(&device));
+                        let _ = cmd.send(Command::UpdateConfig(Box::new(new.clone())));
+                        sink.send(UiEvent::ConfigChanged {
+                            cfg: Box::new(new),
+                            device,
+                        });
+                    }
+                    Err(text) => hub.publish(PcMsg::ConfigError { text }),
+                }
+            }
+            PhoneMsg::Tool { req, name, args } => {
+                let _ = cmd.send(Command::PhoneTool {
+                    req,
+                    name,
+                    args,
+                    device,
+                });
+            }
+            PhoneMsg::Wallpaper { req, data, style } => {
+                let dir = remote.data_dir.join("wallpapers");
+                let saved = tokio::task::spawn_blocking(move || {
+                    assistant_remote::settings::save_phone_wallpaper(&dir, &data)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                match saved {
+                    Ok(path) => {
+                        let mut args = serde_json::json!({ "path": path });
+                        if let Some(s) = style {
+                            args["style"] = s.into();
+                        }
+                        let _ = cmd.send(Command::PhoneTool {
+                            req,
+                            name: "wallpaper_set".into(),
+                            args,
+                            device,
+                        });
+                    }
+                    Err(e) => hub.publish(PcMsg::ToolResult {
+                        req,
+                        name: "wallpaper_set".into(),
+                        ok: false,
+                        output: serde_json::json!({ "error": e }),
+                    }),
+                }
             }
             // Ping, screen and input are handled per connection in the server.
             PhoneMsg::Ping | PhoneMsg::Screen { .. } | PhoneMsg::Input(_) => {}

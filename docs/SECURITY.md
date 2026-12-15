@@ -26,6 +26,8 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Tunnel or network snooping / tampering | Every message is a NaCl box between the phone and PC keys with per-session ephemeral keys (forward secrecy); per-direction counters reject replays; any decrypt failure ends the session. |
 | Lost or stolen phone | Remove it in Settings → Phone; its live session closes within 5 s and its key is refused. Dangerous actions still need approval; "Ask before every change requested from a phone" is available. |
 | Remote control abuse | Mouse/keyboard control is off by default and needs a separate setting; screen frames are only sent while a phone viewer is open. |
+| Phone Settings screen used to widen access | The phone can call only the 18 settings tools directly, with normal risk checks and approvals. It can't change phone-access settings (enable, transport, mouse control, confirm-all), and the PC validates every other field. API keys are write-only from the phone. Every change is shown on the PC. |
+| Photo uploads | Decoded and re-encoded on the PC (EXIF/location stripped), size-capped (6 MB), stored only in WinAssist's own wallpapers folder (newest 10 kept); only that folder, not the rest of the data folder, is usable as a wallpaper source. |
 | Phone app injection | Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY`, `no-referrer`; all dynamic text is inserted with `textContent`. |
 | Malicious `cloudflared` download | Pinned version and SHA-256; a mismatch is refused. A user-installed `cloudflared` on PATH is used as is. |
 | Malformed model output | Arguments are deserialised into typed structs; invalid JSON or schema mismatches become error results the model sees, never partial execution. |

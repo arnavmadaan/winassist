@@ -22,8 +22,47 @@ scanning a QR code. No account, no app store, no server to rent.
    into the box at the bottom.
 5. Remove a phone in **Settings → Phone**; it is disconnected within seconds.
 
+6. **Settings** opens the phone Settings screen (see below).
+
 Options: *Same Wi-Fi only* (LAN mode, `http://<PC IP>:18765`), the port, and
 *Ask before every change requested from a phone*.
+
+## Phone Settings screen
+
+**This PC** changes Windows settings directly, without going through the
+model, so it is instant and works even without an API key:
+
+* Appearance: light/dark mode, accent colour (or automatic), wallpaper from
+  the built-in Windows pictures, or **Send a photo from this phone** (with
+  fill/fit/stretch/center/span/tile).
+* Taskbar: icons left/centre, auto-hide, Task View and Widgets buttons,
+  search style.
+* Sound and screen: volume, mute, brightness.
+* Wi-Fi: radio on/off, find networks, connect (password asked only for a new
+  network), disconnect.
+* Bluetooth: radio on/off, paired devices (remove), find nearby devices (pair).
+* Open any of 28 Windows Settings pages on the PC.
+
+Each control runs one of the settings tools with the same checks as a model
+call: only the 18 settings tools are allowed (never files, processes or
+schedules), a tool switched off in Safety stays off, and risky changes
+(Wi-Fi off, disconnect, unpair) still need approval, shown as a sheet on the
+phone and as the usual dialog on the PC. Every change (not reads) also appears
+in the chat on the PC and phones as *"… (from Pixel 7)"*. Sections that don't
+apply to the PC (no Bluetooth radio, no software brightness) show why.
+
+**WinAssist** edits the app's own settings: provider, model (with
+suggestions), base URL, reasoning, a new API key (write-only: the phone is
+only told whether a key is saved), safety mode, enabled tools, allowed
+folders and close-to-tray. The PC checks every field (folders must exist,
+URLs must be http(s)) before saving; the desktop shows *Settings changed from
+<phone>*. **Phone access settings (on/off, transport, mouse control, "ask
+before every change from a phone") can only be changed on the PC**, so a
+phone can never give itself more power.
+
+Photos sent as wallpaper are decoded and re-encoded as JPEG on the PC (which
+drops EXIF data such as location), stored in
+`%APPDATA%\WinAssist\wallpapers`, and only the newest 10 are kept.
 
 ## How it works
 
@@ -60,6 +99,9 @@ phone browser ──wss──▶ Cloudflare edge ──▶ cloudflared ──▶
 
 ## Limits
 
+* A new quick-tunnel address takes a few seconds to appear in DNS.
+  WinAssist checks it over DNS-over-HTTPS and loads the page through it before
+  showing the QR code, so a phone never scans a link that doesn't work yet.
 * The quick-tunnel address changes each time WinAssist starts, and browsers
   keep the phone's key per address, so **re-scan the QR code after the PC
   restarts**. A stable address (Cloudflare named tunnel or a self-hosted
@@ -80,6 +122,15 @@ phone browser ──wss──▶ Cloudflare edge ──▶ cloudflared ──▶
   device, revocation, persistence), hub fan-out/history/approvals, protocol
   wire format and redaction, tunnel URL parsing, a real-socket test that pairs,
   chats, approves, resumes and gets kicked on revocation.
+* Phone Settings: validation of settings updates (phone-access fields can't
+  be changed, folders must exist, URLs, keys), wallpaper re-encoding and
+  pruning, the uploaded-wallpaper folder being allowed while the rest of the
+  data folder isn't. `tools/remote-smoke/phone-settings.cjs` drives the
+  Settings screen against the real app: on Windows CI it switches to dark
+  mode, sets the accent colour, moves the taskbar icons left, applies a
+  built-in wallpaper, uploads a photo as wallpaper, denies "Wi-Fi off", and
+  changes the model and folders; `run.ps1` then checks the registry and
+  `config.json`.
 * Browser: `tools/remote-smoke/phone.cjs` drives the phone app in a Pixel 7
   viewport (pair, chat, approve, reload/resume, screen, control). CI runs it
   against the `demo` example on Linux, and against the real `winassist.exe`

@@ -119,7 +119,8 @@ async fn asset(uri: Uri) -> Response {
 }
 
 async fn ws(State(st): State<Arc<ServerState>>, up: WebSocketUpgrade) -> Response {
-    up.max_message_size(256 * 1024)
+    // Room for a wallpaper picture sent from the phone (base64 + encryption).
+    up.max_message_size(10 * 1024 * 1024)
         .on_upgrade(move |socket| async move {
             if let Err(e) = session(socket, st).await {
                 tracing::info!("phone session ended: {e}");

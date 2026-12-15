@@ -29,7 +29,7 @@ pub enum ConfirmMode {
     AllChanges,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Policy {
     #[serde(default)]
     pub confirm: ConfirmMode,

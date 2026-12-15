@@ -50,9 +50,40 @@ node tools\remote-smoke\phone.cjs $url $Out
 $code = $LASTEXITCODE
 Shot "desktop-after-phone"
 Write-Host "installer still there: $(Test-Path (Join-Path $dl 'old-installer.exe')) (expected False: the phone approved the delete)"
+
+# Phone Settings screen: change Windows settings and WinAssist settings from
+# the phone, then check the registry and config.json on the PC.
+Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+$url2 = Get-Content $link -Raw
+$extra = Join-Path $env:USERPROFILE "PhoneAdded"; New-Item -ItemType Directory -Force $extra | Out-Null
+$env:WINDOWS = "1"
+node tools\remote-smoke\phone-settings.cjs $url2 (Join-Path $Out "settings") $extra
+$code2 = $LASTEXITCODE
+Start-Sleep -Seconds 2
+Shot "desktop-after-phone-settings"
+$p = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+$adv = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+$wall = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
+$cfg = Get-Content (Join-Path $cfgDir "config.json") -Raw | ConvertFrom-Json
+$checks = [ordered]@{
+  "dark mode set from phone" = ($p.AppsUseLightTheme -eq 0)
+  "taskbar left set from phone" = ($adv.TaskbarAl -eq 0)
+  "phone photo is the wallpaper" = ($wall -like "*\wallpapers\phone-*.jpg")
+  "model changed from phone" = ($cfg.provider.model -eq "phone-picked-model")
+  "folder added from phone" = (@($cfg.allowed_roots) -contains $extra)
+  "phone access settings untouched" = ($cfg.remote.allow_control -eq $true -and $cfg.remote.enabled -eq $true)
+}
+$checks.GetEnumerator() | ForEach-Object { Write-Host ("{0}: {1}" -f $_.Key, $_.Value) }
+$failed = @($checks.GetEnumerator() | Where-Object { -not $_.Value }).Count
+if ($env:GITHUB_STEP_SUMMARY) {
+  "`n### Phone Settings screen`n`n| check | pass |`n|---|---|" | Add-Content $env:GITHUB_STEP_SUMMARY
+  $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" | Add-Content $env:GITHUB_STEP_SUMMARY }
+}
+$checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set-Content (Join-Path $Out "settings-checks.md")
+
 Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 25
 if ($env:GITHUB_STEP_SUMMARY) { "## Phone access`n`nTransport: **$mode**. Playwright exit code: $code." | Add-Content $env:GITHUB_STEP_SUMMARY }
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
 Stop-Process -Id $mock.Id -ErrorAction SilentlyContinue
-if ($code -ne 0) { exit 1 }
+if ($code -ne 0 -or $code2 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, failed checks $failed"; exit 1 }
 if (Test-Path (Join-Path $dl 'old-installer.exe')) { Write-Host "delete approved on the phone did not happen"; exit 1 }

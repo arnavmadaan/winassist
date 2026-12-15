@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub fn register(r: &mut ToolRegistry) {
     r.register(PersonalizationGet)
         .register(WallpaperSet)
+        .register(WallpaperList)
         .register(ThemeSet)
         .register(AccentColorSet)
         .register(TaskbarSet);
@@ -79,6 +80,11 @@ pub fn is_image(p: &Path) -> bool {
         .is_some_and(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Folder for pictures sent from a paired phone (`<data dir>\wallpapers`).
+pub fn uploaded_wallpaper_dir(ctx: &ToolContext) -> PathBuf {
+    ctx.data_dir.join("wallpapers")
+}
+
 /// Built-in wallpapers (C:\Windows\Web) are always allowed, even outside the user's folders.
 fn windows_web_dir() -> Option<PathBuf> {
     std::env::var_os("WINDIR").map(|w| PathBuf::from(w).join("Web"))
@@ -89,12 +95,14 @@ pub fn resolve_wallpaper(input: &str, ctx: &ToolContext) -> Result<PathBuf, Tool
         Ok(p) => p,
         Err(e) => {
             let abs = paths::canonical_lenient(&paths::resolve(input)?)?;
-            let web = windows_web_dir().and_then(|w| w.canonicalize().ok());
-            let ok = web.is_some_and(|w| {
-                abs.to_string_lossy()
-                    .to_lowercase()
-                    .starts_with(&w.to_string_lossy().to_lowercase().replace(r"\\?\", ""))
-            });
+            let abs_s = abs.to_string_lossy().to_lowercase().replace(r"\\?\", "");
+            let ok = [windows_web_dir(), Some(uploaded_wallpaper_dir(ctx))]
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.canonicalize().ok())
+                .any(|w| {
+                    abs_s.starts_with(&w.to_string_lossy().to_lowercase().replace(r"\\?\", ""))
+                });
             if !ok {
                 return Err(e);
             }
@@ -281,6 +289,72 @@ impl TypedTool for WallpaperSet {
         tokio::task::spawn_blocking(move || platform::set_wallpaper(&p, a.style))
             .await
             .map_err(|e| ToolError::Failed(e.into()))?
+    }
+}
+
+/// Pictures that can be used as wallpaper without adding a folder: the
+/// built-in Windows wallpapers and pictures sent from a paired phone.
+pub fn list_wallpapers(ctx: &ToolContext, limit: usize) -> Vec<Value> {
+    fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>, limit: usize) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if out.len() >= limit {
+                return;
+            }
+            if p.is_dir() && depth > 0 {
+                walk(&p, depth - 1, out, limit);
+            } else if p.is_file() && is_image(&p) {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = vec![];
+    let mut found = vec![];
+    walk(&uploaded_wallpaper_dir(ctx), 0, &mut found, limit);
+    for p in found.drain(..).rev() {
+        out.push(serde_json::json!({"path": p, "source": "phone"}));
+    }
+    if let Some(web) = windows_web_dir() {
+        for sub in ["Wallpaper", "4K\\Wallpaper", "Screen"] {
+            walk(
+                &web.join(sub),
+                2,
+                &mut found,
+                limit.saturating_sub(out.len()),
+            );
+        }
+        // Skip the many resolution variants of the same 4K picture.
+        found.dedup_by_key(|p| p.parent().map(|d| d.to_path_buf()));
+        for p in found {
+            out.push(serde_json::json!({"path": p, "source": "windows"}));
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
+pub struct WallpaperList;
+#[async_trait]
+impl TypedTool for WallpaperList {
+    type Args = NoArgs;
+    const NAME: &'static str = "wallpaper_list";
+    const DESCRIPTION: &'static str = "List ready-to-use wallpapers: the built-in Windows pictures and pictures sent from the user's phone. Pass a path to wallpaper_set.";
+    fn assess(&self, _: &NoArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
+        Ok(Assessment {
+            risk: Risk::Safe,
+            summary: "List available wallpapers".into(),
+        })
+    }
+    async fn run(&self, _: NoArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let ctx = ctx.clone();
+        let list = tokio::task::spawn_blocking(move || list_wallpapers(&ctx, 60))
+            .await
+            .map_err(|e| ToolError::Failed(e.into()))?;
+        Ok(serde_json::json!({ "wallpapers": list }))
     }
 }
 
@@ -714,6 +788,27 @@ mod tests {
         let b = palette_bytes(&p);
         assert_eq!(b.len(), 32);
         assert_eq!(&b[12..16], &[0x00, 0x78, 0xD4, 0]);
+    }
+
+    #[test]
+    fn phone_wallpapers_are_allowed_and_listed() {
+        let data = tempfile::tempdir().unwrap();
+        let docs = tempfile::tempdir().unwrap();
+        let ctx = ToolContext {
+            allowed_roots: vec![docs.path().to_path_buf()],
+            data_dir: data.path().to_path_buf(),
+        };
+        let dir = uploaded_wallpaper_dir(&ctx);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = dir.join("phone-1.jpg");
+        std::fs::write(&pic, b"x").unwrap();
+        assert!(resolve_wallpaper(pic.to_str().unwrap(), &ctx).is_ok());
+        // Other files in the data folder stay off limits.
+        let other = data.path().join("secret.jpg");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(resolve_wallpaper(other.to_str().unwrap(), &ctx).is_err());
+        let list = list_wallpapers(&ctx, 10);
+        assert_eq!(list[0]["source"], "phone");
     }
 
     #[test]

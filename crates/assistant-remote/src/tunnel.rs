@@ -203,15 +203,85 @@ async fn run_cloudflared(
     let stderr = child.stderr.take().expect("piped");
     let mut lines = BufReader::new(stderr).lines();
     let mut last = String::new();
+    let mut ready: Option<tokio::task::JoinHandle<()>> = None;
     while let Some(line) = lines.next_line().await? {
         if let Some(url) = parse_quick_tunnel_url(&line) {
-            let _ = tx.send(TunnelState::Online(url));
+            // cloudflared prints the address before Cloudflare's DNS has it.
+            // A phone that looks it up too early gets "name not resolved"
+            // (and may cache that), so only announce it once it works.
+            let _ = tx.send(TunnelState::Starting(
+                "waiting for the new address to go live".into(),
+            ));
+            if let Some(h) = ready.take() {
+                h.abort();
+            }
+            let tx = tx.clone();
+            ready = Some(tokio::spawn(async move {
+                wait_until_live(&url).await;
+                let _ = tx.send(TunnelState::Online(url));
+            }));
         } else if line.contains("ERR") {
             last = line.clone();
         }
     }
+    if let Some(h) = ready {
+        h.abort();
+    }
     let status = child.wait().await?;
     anyhow::bail!("cloudflared exited ({status}): {last}")
+}
+
+/// Wait (up to ~2 minutes) until a fresh quick-tunnel address resolves and
+/// serves the phone app. DNS is checked over HTTPS at Cloudflare first, so
+/// this PC's resolver never caches a "no such name" answer for it.
+async fn wait_until_live(url: &str) {
+    let Some(host) = url.strip_prefix("https://") else {
+        return;
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+    else {
+        return;
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut resolved = false;
+    while tokio::time::Instant::now() < deadline {
+        if !resolved {
+            resolved = doh_has_answer(&client, host).await;
+        }
+        if resolved
+            && client
+                .get(format!("{url}/manifest.webmanifest"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+        {
+            tracing::info!("tunnel address is live");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    tracing::warn!("tunnel address did not answer in time; showing it anyway");
+}
+
+async fn doh_has_answer(client: &reqwest::Client, host: &str) -> bool {
+    let Ok(r) = client
+        // `host` was validated by parse_quick_tunnel_url (a-z, 0-9, '-', '.').
+        .get(format!(
+            "https://cloudflare-dns.com/dns-query?name={host}&type=A"
+        ))
+        .header("accept", "application/dns-json")
+        .send()
+        .await
+    else {
+        // DNS-over-HTTPS blocked: fall back to probing the address directly.
+        return true;
+    };
+    match r.json::<serde_json::Value>().await {
+        Ok(v) => v["Status"] == 0 && v["Answer"].as_array().is_some_and(|a| !a.is_empty()),
+        Err(_) => true,
+    }
 }
 
 /// The address other devices on the LAN would use for this PC (no packets are sent).
