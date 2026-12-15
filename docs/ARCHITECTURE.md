@@ -129,6 +129,35 @@ phone (PWA, tweetnacl) ⇄ tunnel ⇄ server (axum /ws) ⇄ Hub ⇄ app bridge �
   `assistant-app/src/remote.rs`; see [features/remote.md](features/remote.md).
   The agent and tools did not change: `UiSink` mirrors chat events to the
   `Hub`, and `HubConfirmer` sends each approval to the desktop dialog and all
-  phones (first answer wins).
-* **Week 4 screen control** and the Sky-style overlay add UI Automation and
-  screenshot tools; see [research/sky.md](research/sky.md).
+  phones (first answer wins). Overlay approvals stay in the desktop overlay.
+* **Sky (on-screen assistant)**: see the section below and
+  [features/sky.md](features/sky.md).
+
+## assistant-screen (Sky)
+
+```
+hotkey.rs (global-hotkey, WM_HOTKEY on the UI thread) ─ reads foreground HWND
+   │ Hit::Summon{hwnd}                Hit::Stop ─▶ stop flag + OverlayStop
+   ▼
+overlay.rs (egui immediate viewport) ──Command::Overlay*──▶ worker.rs (Session::Overlay)
+   ▲                                                        │ capture_context / quick::run /
+   └──────────── UiEvent::Overlay / Confirm(Overlay) ────────┤ Agent + screen tools
+                                                            ▼
+                         Arc<dyn ScreenBackend>  (assistant-core::screen)
+                           ├─ WinBackend (assistant-screen/src/win)
+                           │    UiaThread: one COM/UIA thread, per-call timeouts,
+                           │    replaced if an app hangs; refs → live UIElements
+                           │    input.rs SendInput · clipboard.rs · capture.rs PrintWindow
+                           │    highlight.rs topmost bars · foreground.rs HWND helpers
+                           └─ MockBackend (fixtures; tests and WINASSIST_SCREEN_MOCK=1)
+```
+
+* Portable logic (outline, refs, risk, redact, marks, keys, prompt, quick,
+  tools) is unit-tested on Linux; only `win/` is Windows-specific.
+* `ToolContext` carries `screen` and a per-overlay `ScreenSession` (target
+  window, consent, pixel policy, last screenshot for coordinate mapping).
+* `Agent::run_turn_with` takes a `TurnContext` (screen context block + images);
+  tool results can attach images (`__image`) and mark themselves prunable
+  (`__prunable`); old screenshots/outlines are pruned from history.
+* `Agent.tool_filter` hides screen tools from the main chat unless enabled, and
+  hides `screen_screenshot` from text-only models.

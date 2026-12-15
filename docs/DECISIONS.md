@@ -90,6 +90,30 @@ Deletes go to the Recycle Bin; writes never overwrite unless asked.
 was built and documented against, and it compiles cleanly for our APIs.
 **Revisit:** when a dependency moves; the upgrade is mechanical.
 
+## ADR-013 · Screen layer in its own crate, UIA on a dedicated thread (2026-12-15)
+**Choice:** new crate `assistant-screen` (dependency direction
+`assistant-app → assistant-screen → assistant-core`). The `ScreenBackend`
+trait and model types live in `assistant_core::screen` so `ToolContext` can
+carry the backend; implementations (Windows UI Automation, `MockBackend`) live
+in the screen crate. All UIA calls run on one COM (MTA) thread fed by a channel;
+every request has a timeout (2 s fast, 4 s snapshot, 6 s act) and a timed-out
+thread is abandoned and replaced. Live `UIElement`s for refs stay on that
+thread; refs count up across snapshots so old refs are detectably stale.
+**Why:** UIA on the UI thread deadlocks on our own windows and blocks on hung
+apps. Keeping COM/`image` out of core keeps core portable and testable.
+
+## ADR-014 · Multimodal messages: `Message.images` (2026-12-15)
+**Choice:** `Message` gains `images: Vec<ImagePart>` (base64 + mime + detail)
+and `prune_note`. Tools attach an image by returning `"__image"` and mark bulky
+results with `"__prunable"`; the agent moves them out of the JSON. Providers
+call `llm::images::prepare` before serializing: images are dropped on assistant
+messages, replaced by a note for text-only models, and hoisted from tool
+results into a following user message for providers without tool-result
+images (OpenAI Chat Completions, custom). DeepSeek and Claude get them inline.
+The agent keeps only the newest 2 screenshots and 2 snapshots in full.
+**Why:** keeps the `Tool` trait unchanged and the per-provider differences in
+one tested function; caps context growth.
+
 ## ADR-016 · `windows` crate 0.101 (2026-12-16, supersedes ADR-012)
 **Choice:** move `assistant-tools` and `assistant-app` to `windows = 0.101`,
 with direct `windows-future`/`windows-collections` 0.101 deps for WinRT async
@@ -186,7 +210,38 @@ compiled only into debug builds (`cfg(debug_assertions)`).
 the QR dialog, while release builds have no way to mint a token except the
 on-screen button.
 
-## ADR-028 · Phone settings run tools directly, not through the model (2026-12-16)
+## ADR-028 · Overlay as an immediate viewport, created per summon (2026-12-16)
+**Context.** The plan proposed a deferred viewport kept hidden between summons.
+In eframe 0.38 a hidden root runs no egui pass, and a hidden deferred child
+still needs the root to paint for it.
+**Decision.** The overlay is `show_viewport_immediate`, created when the
+hotkey fires and dropped on close. The root is asked to paint while hidden
+(`RequestPaintWhileHidden`) until the overlay is up.
+**Consequences.** One window less to keep in sync; summon-to-draw measured
+~10 ms on Linux and ~390 ms on a CI VM (dominated by context capture). The
+window is recreated each time, so its position is recomputed every summon.
+
+## ADR-029 · Selection read order: TextPattern → Edit control → clipboard (2026-12-16)
+**Context.** On Windows CI, UI Automation's TextPattern returned no selection
+for classic Notepad even though text was selected.
+**Decision.** After TextPattern, read Win32 Edit/RichEdit controls with
+`EM_GETSEL` + `WM_GETTEXT` (marshalled across processes by Windows, 500 ms
+timeout, texts ≤ 64k chars); only then fall back to Ctrl+C with a full
+clipboard save/restore that is hidden from clipboard history.
+**Consequences.** No clipboard churn for the most common Win32 editors.
+
+## ADR-030 · Approvals in the overlay (2026-12-16)
+**Decision.** Approval cards appear inline in the overlay and name the real
+element and app. "Allow for this task" auto-approves the rest of the turn's
+Normal-risk steps only; Dangerous actions and screenshots always ask. Stopping
+(Esc, Stop, Ctrl+Alt+Esc) denies any open card, and approvals or agent events
+that arrive after a stop are dropped.
+**Consequences.** A prompt-injected page can't turn one approval into many.
+Deviations from the plan, tracked in [features/sky.md](features/sky.md):
+no cropped screenshot on pixel-action cards yet, and screenshot consent is per
+overlay session.
+
+## ADR-031 · Phone settings run tools directly, not through the model (2026-12-16)
 **Choice:** the phone Settings screen sends `tool` requests that the worker
 runs with the same assess → policy → approval path as a model call, limited
 to an allowlist of settings tools (`PHONE_TOOLS`). WinAssist's own settings
@@ -198,7 +253,7 @@ implementation and one safety model. Keeping phone-access settings PC-only
 means a paired phone can't escalate itself (for example turn on mouse
 control or switch off "ask before every change from a phone").
 
-## ADR-029 · Announce a quick tunnel only once it resolves (2026-12-16)
+## ADR-032 · Announce a quick tunnel only once it resolves (2026-12-16)
 **Choice:** after `cloudflared` prints the address, WinAssist checks it over
 DNS-over-HTTPS (cloudflare-dns.com) and fetches the manifest through it
 before reporting *Online*.

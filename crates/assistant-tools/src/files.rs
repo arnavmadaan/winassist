@@ -502,6 +502,7 @@ mod tests {
         ToolContext {
             allowed_roots: vec![dir.to_path_buf()],
             data_dir: dir.to_path_buf(),
+            ..Default::default()
         }
     }
 

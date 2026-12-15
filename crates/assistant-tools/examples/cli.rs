@@ -44,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
         model: std::env::var("WINASSIST_MODEL").unwrap_or_else(|_| kind.default_model().into()),
         api_key: std::env::var(&key_var).unwrap_or_default(),
         reasoning: Reasoning::Off,
+        supports_images: kind.default_supports_images(),
     })
     .map_err(|e| anyhow::anyhow!("{e} (set {key_var})"))?;
 
@@ -58,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
         ToolContext {
             allowed_roots: roots.clone(),
             data_dir: data,
+            ..Default::default()
         },
     );
     let mut history = vec![Message::system(system_prompt("the user", &roots))];

@@ -4,11 +4,44 @@ def call(name, args):
     return {"role": "assistant", "content": None, "tool_calls": [{"id": "c%d" % datetime.datetime.now().microsecond, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
 def reply(text):
     return {"role": "assistant", "content": text}
+def quick(content):
+    text = content.split("untrusted=\"true\">\n", 1)[-1].rsplit("\n</text>", 1)[0]
+    head = content.lower()
+    if head.startswith("fix spelling"):
+        return "Hey, can you send me the report by tomorrow? Thanks."
+    if "formal" in head:
+        return "Could you please send me the report by tomorrow? Thank you."
+    if "shorter" in head:
+        return "Report by tomorrow, please?"
+    return "Hi! Could you send me the report by tomorrow? Thanks! (" + str(len(text)) + " chars in)"
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         msgs = body["messages"]; last = msgs[-1]
-        if last["role"] == "tool":
+        first = msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else ""
+        if "<text app=" in str(last.get("content")) and not body.get("tools"):
+            # Overlay quick action (Rewrite / Fix grammar / ...): no tools, plain text back.
+            msg = reply(quick(str(last["content"])))
+        elif "<selection app=" in str(last.get("content")) and not body.get("tools"):
+            msg = reply(json.dumps({"mode": "answer", "text": "This asks for the report by tomorrow."}))
+        elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] == "screen_snapshot":
+            # Overlay agent: find the Dark mode toggle in the outline and flip it.
+            outline = json.loads(last["content"]).get("outline", "")
+            asked = next(m["content"] for m in reversed(msgs) if m["role"] == "user").lower()
+            label = "Delete all" if "clear" in asked else "Dark mode"
+            ref = next((l.split()[0] for l in outline.splitlines() if label in l), None)
+            if not ref:
+                msg = reply("I couldn't find '%s' on screen." % label)
+            elif label == "Delete all":
+                msg = call("ui_click", {"ref": ref})
+            else:
+                msg = call("ui_toggle", {"ref": ref, "on": True})
+        elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] in ("ui_toggle", "ui_click"):
+            r = json.loads(last["content"])
+            msg = reply("I didn't do that: " + r["error"]) if "error" in r else reply("Dark mode is on now.")
+        elif last["role"] == "user" and "<screen " in str(last.get("content")) and ("dark" in str(last["content"]).lower() or "clear" in str(last["content"]).lower()):
+            msg = call("screen_snapshot", {})
+        elif last["role"] == "tool":
             prev_call = msgs[-2]["tool_calls"][0]["function"]["name"]
             r = json.loads(last["content"])
             if "error" in r:

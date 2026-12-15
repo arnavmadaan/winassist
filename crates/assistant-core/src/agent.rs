@@ -1,7 +1,7 @@
 //! The agent loop: model → tool calls → (confirmation) → results → model, until
 //! the model answers in plain text or the step limit is hit.
 
-use crate::llm::{LlmError, LlmProvider, Message, Role, Usage};
+use crate::llm::{ImageDetail, ImagePart, LlmError, LlmProvider, Message, Role, Usage, images};
 use crate::policy::{Policy, Risk};
 use crate::tools::{ToolContext, ToolRegistry};
 use async_trait::async_trait;
@@ -66,7 +66,29 @@ pub struct Agent {
     pub policy: Policy,
     pub ctx: ToolContext,
     pub max_steps: usize,
+    /// Extra filter on which tools are offered (e.g. screen tools only in overlay
+    /// sessions, no screenshots for text-only models).
+    pub tool_filter: Option<ToolFilter>,
 }
+
+/// Decides whether a tool is offered to the model.
+pub type ToolFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// Per-turn extras for overlay sessions.
+#[derive(Debug, Clone, Default)]
+pub struct TurnContext {
+    /// A `<screen …>…</screen>` block describing the app the user is looking at.
+    /// Inserted between the time line and the user's text.
+    pub context_block: Option<String>,
+    /// Images the user attached (screenshot chip).
+    pub images: Vec<ImagePart>,
+}
+
+/// Keep this many screenshots / bulky snapshots in full in the history.
+const KEEP_IMAGES: usize = 2;
+const KEEP_BULKY: usize = 2;
+/// Above this estimated input size, prune harder before the next request.
+const TOKEN_BUDGET: usize = 60_000;
 
 impl Agent {
     pub fn new(
@@ -81,7 +103,12 @@ impl Agent {
             policy,
             ctx,
             max_steps: 16,
+            tool_filter: None,
         }
+    }
+
+    fn offered(&self, name: &str) -> bool {
+        self.policy.is_enabled(name) && self.tool_filter.as_ref().is_none_or(|f| f(name))
     }
 
     /// Run one user turn. `history` must start with the system prompt and is
@@ -93,16 +120,34 @@ impl Agent {
         emit: &(dyn Fn(AgentEvent) + Send + Sync),
         confirmer: &dyn Confirmer,
     ) -> Result<(), LlmError> {
+        self.run_turn_with(history, user_text, TurnContext::default(), emit, confirmer)
+            .await
+    }
+
+    /// [`Agent::run_turn`] with screen context and attached images.
+    pub async fn run_turn_with(
+        &self,
+        history: &mut Vec<Message>,
+        user_text: &str,
+        turn: TurnContext,
+        emit: &(dyn Fn(AgentEvent) + Send + Sync),
+        confirmer: &dyn Confirmer,
+    ) -> Result<(), LlmError> {
         repair_history(history);
         let now = chrono::Local::now();
-        history.push(Message::user(format!(
-            "[Local time: {}]\n{}",
-            now.format("%A %Y-%m-%d %H:%M:%S %:z"),
-            user_text
-        )));
-        let specs = self.registry.specs(|n| self.policy.is_enabled(n));
+        let time = format!("[Local time: {}]", now.format("%A %Y-%m-%d %H:%M:%S %:z"));
+        let text = match &turn.context_block {
+            Some(block) => format!("{time}\n{block}\nUser: {user_text}"),
+            None => format!("{time}\n{user_text}"),
+        };
+        history.push(Message::user(text).with_images(turn.images));
+        let specs = self.registry.specs(|n| self.offered(n));
 
         for _ in 0..self.max_steps {
+            images::prune(history, KEEP_IMAGES, KEEP_BULKY);
+            if images::estimate_tokens(history) > TOKEN_BUDGET {
+                images::prune(history, 1, 1);
+            }
             emit(AgentEvent::Thinking);
             let resp = match self.provider.chat(history, &specs).await {
                 Ok(r) => r,
@@ -123,10 +168,12 @@ impl Agent {
                 return Ok(());
             }
             for call in calls {
-                let (ok, output) = self
+                let r = self
                     .execute(&call.id, &call.name, call.arguments, emit, confirmer)
                     .await;
-                history.push(Message::tool_result(call.id, output, !ok));
+                let mut m = Message::tool_result(call.id, r.output, !r.ok).with_images(r.images);
+                m.prune_note = r.prune_note;
+                history.push(m);
             }
         }
         let msg = format!(
@@ -146,20 +193,16 @@ impl Agent {
         args: Value,
         emit: &(dyn Fn(AgentEvent) + Send + Sync),
         confirmer: &dyn Confirmer,
-    ) -> (bool, String) {
+    ) -> ToolOutput {
         let fail = |msg: String| {
             emit(AgentEvent::ToolFinished {
                 id: id.into(),
                 ok: false,
                 output: msg.clone(),
             });
-            (false, json!({"error": msg}).to_string())
+            ToolOutput::text(false, json!({"error": msg}).to_string())
         };
-        let Some(tool) = self
-            .registry
-            .get(name)
-            .filter(|_| self.policy.is_enabled(name))
-        else {
+        let Some(tool) = self.registry.get(name).filter(|_| self.offered(name)) else {
             return fail(format!("unknown or disabled tool '{name}'"));
         };
         let assessment = match tool.assess(&args, &self.ctx) {
@@ -193,25 +236,86 @@ impl Agent {
                 .await;
             if !approved {
                 emit(AgentEvent::ToolDenied { id: id.into() });
-                return (
+                return ToolOutput::text(
                     false,
                     json!({"error": "The user denied this action. Do not retry it; ask what they want instead."}).to_string(),
                 );
             }
         }
         match tool.invoke(args, &self.ctx).await {
-            Ok(v) => {
+            Ok(mut v) => {
+                let (images, prune_note) = take_attachments(&mut v);
                 let s = clip(&v.to_string());
                 emit(AgentEvent::ToolFinished {
                     id: id.into(),
                     ok: true,
-                    output: s.clone(),
+                    output: if images.is_empty() {
+                        s.clone()
+                    } else {
+                        format!("{s} [+{} image]", images.len())
+                    },
                 });
-                (true, s)
+                ToolOutput {
+                    ok: true,
+                    output: s,
+                    images,
+                    prune_note,
+                }
             }
             Err(e) => fail(e.to_string()),
         }
     }
+}
+
+struct ToolOutput {
+    ok: bool,
+    output: String,
+    images: Vec<ImagePart>,
+    prune_note: Option<String>,
+}
+
+impl ToolOutput {
+    fn text(ok: bool, output: String) -> Self {
+        Self {
+            ok,
+            output,
+            images: vec![],
+            prune_note: None,
+        }
+    }
+}
+
+/// Tool-result conventions (keep the `Tool` trait unchanged):
+/// * `"__image": {"mime", "data_b64", "detail"?}` is removed from the JSON and
+///   attached to the tool message as an image.
+/// * `"__prunable": "<one-line summary>"` marks a bulky result (window snapshot)
+///   that is replaced by the summary once newer ones exist.
+pub fn take_attachments(v: &mut Value) -> (Vec<ImagePart>, Option<String>) {
+    let Some(o) = v.as_object_mut() else {
+        return (vec![], None);
+    };
+    let mut imgs = vec![];
+    if let Some(img) = o.remove("__image") {
+        let detail = match img.get("detail").and_then(Value::as_str) {
+            Some("low") => ImageDetail::Low,
+            Some("high") => ImageDetail::High,
+            _ => ImageDetail::Auto,
+        };
+        if let (Some(mime), Some(data)) = (
+            img.get("mime").and_then(Value::as_str),
+            img.get("data_b64").and_then(Value::as_str),
+        ) {
+            imgs.push(ImagePart {
+                mime: mime.into(),
+                data_b64: data.into(),
+                detail,
+            });
+        }
+    }
+    let note = o
+        .remove("__prunable")
+        .and_then(|n| n.as_str().map(str::to_string));
+    (imgs, note)
 }
 
 fn clip(s: &str) -> String {
@@ -409,6 +513,46 @@ mod tests {
             h.iter()
                 .any(|m| m.content.contains("unknown or disabled tool"))
         );
+    }
+
+    #[test]
+    fn attachments_are_split_off() {
+        let mut v = json!({"width": 10, "__image": {"mime": "image/jpeg", "data_b64": "QQ==", "detail": "low"}, "__prunable": "[old snapshot]"});
+        let (imgs, note) = take_attachments(&mut v);
+        assert_eq!(v, json!({"width": 10}));
+        assert_eq!(imgs[0].detail, ImageDetail::Low);
+        assert_eq!(note.as_deref(), Some("[old snapshot]"));
+    }
+
+    #[tokio::test]
+    async fn screen_context_goes_into_the_user_message() {
+        let (agent, p, _) = setup(vec![Message::assistant("ok")]);
+        let mut h = vec![Message::system("s")];
+        let turn = TurnContext {
+            context_block: Some("<screen app=\"notepad.exe\"></screen>".into()),
+            images: vec![],
+        };
+        agent
+            .run_turn_with(&mut h, "fix this", turn, &|_| {}, &DenyAll)
+            .await
+            .unwrap();
+        let sent = &p.requests.lock().unwrap()[0][1].content;
+        assert!(
+            sent.contains("<screen app=\"notepad.exe\"></screen>\nUser: fix this"),
+            "{sent}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_filter_hides_tools() {
+        let (mut agent, _, n) = setup(vec![call("1", false), Message::assistant("ok")]);
+        agent.tool_filter = Some(Arc::new(|name: &str| name != "count"));
+        let mut h = vec![Message::system("s")];
+        agent
+            .run_turn(&mut h, "go", &|_| {}, &DenyAll)
+            .await
+            .unwrap();
+        assert_eq!(n.load(Ordering::SeqCst), 0);
     }
 
     #[test]

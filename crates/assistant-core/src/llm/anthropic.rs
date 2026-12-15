@@ -36,17 +36,27 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
         .filter(|m| m.role == Role::System)
         .map(|m| m.content.as_str())
         .collect();
+    let messages = images::prepare(messages, s.supports_images, true);
     let mut out: Vec<Value> = vec![];
     for m in messages.iter().filter(|m| m.role != Role::System) {
         match m.role {
             Role::User => {
-                out.push(json!({"role": "user", "content": [{"type": "text", "text": m.content}]}))
+                let mut blocks = vec![json!({"type": "text", "text": m.content})];
+                blocks.extend(m.images.iter().map(image_block));
+                out.push(json!({"role": "user", "content": blocks}))
             }
             Role::Tool => {
+                let content = if m.images.is_empty() {
+                    json!(m.content)
+                } else {
+                    let mut c = vec![json!({"type": "text", "text": m.content})];
+                    c.extend(m.images.iter().map(image_block));
+                    Value::Array(c)
+                };
                 let block = json!({
                     "type": "tool_result",
                     "tool_use_id": m.tool_call_id.clone().unwrap_or_default(),
-                    "content": m.content,
+                    "content": content,
                     "is_error": m.is_error,
                 });
                 // All results for one assistant turn must go in a single user message.
@@ -105,6 +115,10 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
         body.insert("fallbacks".into(), json!("default"));
     }
     Value::Object(body)
+}
+
+fn image_block(i: &ImagePart) -> Value {
+    json!({"type": "image", "source": {"type": "base64", "media_type": i.mime, "data": i.data_b64}})
 }
 
 pub(crate) fn parse_response(v: &Value) -> Result<ChatResponse, LlmError> {
@@ -167,6 +181,8 @@ pub(crate) fn parse_response(v: &Value) -> Result<ChatResponse, LlmError> {
                 provider: "anthropic".into(),
                 data: Value::Array(blocks.clone()),
             }),
+            images: vec![],
+            prune_note: None,
         },
         usage,
     })
@@ -233,6 +249,7 @@ mod tests {
             model: "claude-opus-5-5".into(),
             api_key: "k".into(),
             reasoning: Reasoning::Off,
+            supports_images: true,
         }
     }
 
@@ -286,5 +303,32 @@ mod tests {
     fn refusal_is_an_error() {
         let v = json!({"content": [], "stop_reason": "refusal", "stop_details": {"explanation": "nope"}});
         assert!(matches!(parse_response(&v), Err(LlmError::Refused(_))));
+    }
+
+    #[test]
+    fn images_in_tool_results_and_user_messages() {
+        let img = ImagePart {
+            mime: "image/jpeg".into(),
+            data_b64: "QUJD".into(),
+            detail: ImageDetail::Auto,
+        };
+        let mut a = Message::assistant("");
+        a.tool_calls.push(ToolCall {
+            id: "t1".into(),
+            name: "screen_screenshot".into(),
+            arguments: json!({}),
+        });
+        let msgs = vec![
+            Message::user("look").with_images(vec![img.clone()]),
+            a,
+            Message::tool_result("t1", "{}", false).with_images(vec![img]),
+        ];
+        let b = build_body(&s(), &msgs, &[]);
+        let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}});
+        assert_eq!(b["messages"][0]["content"][1], image);
+        assert_eq!(
+            b["messages"][2]["content"][0]["content"],
+            json!([{"type": "text", "text": "{}"}, image])
+        );
     }
 }

@@ -1,11 +1,13 @@
 //! The chat window, settings panel, confirmation dialog and alarm pop-ups.
 
+use crate::overlay::Overlay;
 use crate::secrets;
-use crate::worker::{Command, UiEvent};
+use crate::worker::{Command, OverlayEvent, UiEvent};
 use assistant_core::agent::ConfirmRequest;
 use assistant_core::config::{Config, ProviderProfile, RemoteTransport};
 use assistant_core::llm::{ProviderKind, Reasoning};
 use assistant_core::policy::{ConfirmMode, Risk};
+use assistant_core::screen::PixelPolicy;
 use assistant_core::{AgentEvent, ToolRegistry};
 use assistant_remote::protocol::PcMsg;
 use assistant_remote::tunnel::TunnelState;
@@ -70,6 +72,14 @@ pub struct App {
     registry: Arc<ToolRegistry>,
     settings: Option<SettingsDraft>,
     quitting: Arc<AtomicBool>,
+    overlay: Overlay,
+    /// Test hook (WINASSIST_SUMMON_AFTER=<seconds>): summon the overlay once.
+    summon_at: Option<std::time::Instant>,
+    /// Window to use when the hotkey can't tell (mock backend on Linux).
+    default_target: u64,
+    hotkey_error: Option<String>,
+    #[cfg(windows)]
+    hotkeys: Option<crate::hotkey::Hotkeys>,
     #[cfg(windows)]
     _tray: Option<tray_icon::TrayIcon>,
 }
@@ -85,6 +95,7 @@ impl App {
         registry: Arc<ToolRegistry>,
         quitting: Arc<AtomicBool>,
         remote: Arc<crate::remote::Remote>,
+        default_target: u64,
     ) -> Self {
         let mut style = (*cc.egui_ctx.global_style()).clone();
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
@@ -99,8 +110,32 @@ impl App {
             }
         };
 
+        #[cfg(windows)]
+        let (hotkeys, hotkey_error) = if cfg.overlay.enabled {
+            match crate::hotkey::Hotkeys::new(
+                cc.egui_ctx.clone(),
+                &cfg.overlay.hotkey,
+                &cfg.overlay.stop_hotkey,
+            ) {
+                Ok(h) => {
+                    let e = h.error.clone();
+                    (Some(h), e)
+                }
+                Err(e) => (None, Some(e)),
+            }
+        } else {
+            (None, None)
+        };
+        #[cfg(not(windows))]
+        let hotkey_error: Option<String> = None;
+        let summon_at = std::env::var("WINASSIST_SUMMON_AFTER")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|secs| std::time::Instant::now() + std::time::Duration::from_secs_f64(secs));
+
         let has_key =
             secrets::get(cfg.provider.kind).is_some() || cfg.provider.kind == ProviderKind::Custom;
+        let cfg_translate = cfg.overlay.translate_to.clone();
         let mut app = Self {
             cfg,
             cmd,
@@ -117,12 +152,19 @@ impl App {
             registry,
             settings: None,
             quitting,
+            overlay: Overlay::new(cfg_translate),
+            summon_at,
+            default_target,
+            hotkey_error,
+            #[cfg(windows)]
+            hotkeys,
             #[cfg(windows)]
             _tray: tray,
         };
         if has_key {
             app.items.push(Item::Notice(format!(
-                "Hi! I can manage files, apps, alarms and scheduled tasks. Using {} · {}.",
+                "Hi! I can manage files, apps, alarms and scheduled tasks. Press {} in any app to bring me up over it. Using {} · {}.",
+                app.cfg.overlay.hotkey,
                 app.cfg.provider.kind.label(),
                 app.cfg.provider.model
             )));
@@ -153,6 +195,15 @@ impl App {
                     self.confirms.push_back((req, id));
                     crate::tray_show(ctx);
                 }
+                UiEvent::OverlayConfirm(req, tx) => {
+                    if self.overlay.wants_paint() {
+                        self.overlay.push_confirm(req, tx);
+                    } else {
+                        let _ = tx.send(false);
+                    }
+                }
+                UiEvent::Overlay(OverlayEvent::MovedToChat) => {}
+                UiEvent::Overlay(e) => self.overlay.on_event(e),
                 UiEvent::RemoteUser { text, device } => {
                     self.items.push(Item::PhoneUser(text, device));
                     self.busy = true;
@@ -671,6 +722,36 @@ impl App {
             }
 
             ui.separator();
+            ui.heading("On-screen assistant");
+            ui.checkbox(&mut d.cfg.overlay.enabled, "Enable the hotkey overlay");
+            ui.horizontal(|ui| {
+                ui.label("Hotkey");
+                ui.add(TextEdit::singleline(&mut d.cfg.overlay.hotkey).desired_width(140.0));
+                ui.label("Stop");
+                ui.add(TextEdit::singleline(&mut d.cfg.overlay.stop_hotkey).desired_width(140.0));
+            });
+            if let Some(e) = &self.hotkey_error {
+                ui.colored_label(Color32::from_rgb(220, 38, 38), format!("Hotkey problem: {e}"));
+            }
+            ui.checkbox(&mut d.cfg.overlay.auto_attach_selection, "Read the selected text when summoned");
+            ui.checkbox(&mut d.cfg.overlay.clipboard_fallback, "If needed, copy the selection with Ctrl+C (clipboard is restored)");
+            ui.checkbox(&mut d.cfg.overlay.auto_attach_window, "Attach an outline of the whole window when summoned");
+            ui.checkbox(&mut d.cfg.overlay.allow_screenshots, "Allow screenshots (asks once per session)");
+            ui.checkbox(&mut d.cfg.overlay.screen_tools_in_chat, "Screen control in the main chat too");
+            ui.checkbox(&mut d.cfg.overlay.think_harder, "Think harder for screen tasks (slower)");
+            ui.horizontal(|ui| {
+                ui.label("Raw mouse/keyboard");
+                ui.selectable_value(&mut d.cfg.overlay.pixel_actions, PixelPolicy::AskEach, "Ask every time");
+                ui.selectable_value(&mut d.cfg.overlay.pixel_actions, PixelPolicy::AskOnce, "Ask once per task");
+                ui.selectable_value(&mut d.cfg.overlay.pixel_actions, PixelPolicy::Off, "Off");
+            });
+            ui.label("Never read or control these apps (one .exe per line, * allowed):");
+            let mut blocked = d.cfg.overlay.blocked_apps.join("\n");
+            if ui.add(TextEdit::multiline(&mut blocked).desired_rows(3).desired_width(f32::INFINITY)).changed() {
+                d.cfg.overlay.blocked_apps = blocked.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+            }
+
+            ui.separator();
             ui.checkbox(&mut d.cfg.close_to_tray, "Keep running in the tray when the window is closed");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -688,6 +769,31 @@ impl App {
             }
             self.remote.apply(&cfg.remote, &cfg.provider.model);
             self.remote.set_config(&cfg, Some("PC"));
+            #[cfg(windows)]
+            if self.cfg.overlay.hotkey != cfg.overlay.hotkey
+                || self.cfg.overlay.stop_hotkey != cfg.overlay.stop_hotkey
+                || self.cfg.overlay.enabled != cfg.overlay.enabled
+            {
+                if !cfg.overlay.enabled {
+                    self.hotkeys = None;
+                    self.hotkey_error = None;
+                } else if let Some(h) = self.hotkeys.as_mut() {
+                    h.set(&cfg.overlay.hotkey, &cfg.overlay.stop_hotkey);
+                    self.hotkey_error = h.error.clone();
+                } else {
+                    match crate::hotkey::Hotkeys::new(
+                        ctx.clone(),
+                        &cfg.overlay.hotkey,
+                        &cfg.overlay.stop_hotkey,
+                    ) {
+                        Ok(h) => {
+                            self.hotkey_error = h.error.clone();
+                            self.hotkeys = Some(h);
+                        }
+                        Err(e) => self.hotkey_error = Some(e),
+                    }
+                }
+            }
             self.cfg = cfg.clone();
             let _ = self.cmd.send(Command::UpdateConfig(Box::new(cfg)));
         }
@@ -745,6 +851,55 @@ impl App {
         }
     }
 
+    fn poll_hotkeys(&mut self) {
+        if let Some(at) = self.summon_at
+            && std::time::Instant::now() >= at
+        {
+            self.summon_at = None;
+            #[cfg(windows)]
+            let fg = {
+                let h = assistant_screen::win::foreground::foreground_hwnd();
+                if assistant_screen::win::foreground::is_own(h) {
+                    0
+                } else {
+                    assistant_screen::win::foreground::raw(h)
+                }
+            };
+            #[cfg(not(windows))]
+            let fg = 0;
+            let hwnd = if fg == 0 { self.default_target } else { fg };
+            self.overlay.summon(
+                hwnd,
+                std::time::Instant::now(),
+                &self.cmd,
+                self.cfg.overlay.auto_attach_window,
+            );
+        }
+        #[cfg(windows)]
+        if let Some(h) = &self.hotkeys {
+            for hit in h.poll() {
+                match hit {
+                    crate::hotkey::Hit::Summon { hwnd, at } => {
+                        let own = assistant_screen::win::foreground::is_own(
+                            assistant_screen::win::foreground::hwnd(hwnd),
+                        );
+                        let hwnd = if own { 0 } else { hwnd };
+                        self.overlay.summon(
+                            hwnd,
+                            at,
+                            &self.cmd,
+                            self.cfg.overlay.auto_attach_window,
+                        );
+                    }
+                    crate::hotkey::Hit::Stop => {
+                        let _ = self.cmd.send(Command::OverlayStop);
+                        let _ = self.cmd.send(Command::Stop);
+                    }
+                }
+            }
+        }
+    }
+
     fn handle_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested())
             && self.cfg.close_to_tray
@@ -762,6 +917,12 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
         self.handle_close(ctx);
+        self.poll_hotkeys();
+        if let Some(at) = self.summon_at {
+            // Nothing else wakes an idle app for the test hook.
+            ctx.request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+        }
+        self.overlay.logic(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -777,5 +938,18 @@ impl eframe::App for App {
         self.pair_window(&ctx);
         self.alarm_dialog(&ctx);
         self.confirm_dialog(&ctx);
+        if self.overlay.show(&ctx, &self.cmd) {
+            // "Open in chat": carry the overlay conversation over.
+            self.items.clear();
+            for (user, t) in self.overlay.transcript() {
+                self.items.push(if user {
+                    Item::User(t)
+                } else {
+                    Item::Assistant(t)
+                });
+            }
+            self.overlay.close(&self.cmd, false);
+            crate::tray_show(&ctx);
+        }
     }
 }

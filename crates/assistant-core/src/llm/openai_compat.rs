@@ -22,6 +22,7 @@ impl OpenAiCompatProvider {
 /// Build the JSON request body. Pure so it can be unit-tested.
 pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[ToolSpec]) -> Value {
     let provider = s.kind.id();
+    let messages = images::prepare(messages, s.supports_images, s.kind.tool_images());
     let msgs: Vec<Value> = messages
         .iter()
         .map(|m| encode_message(provider, m))
@@ -63,11 +64,11 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
 fn encode_message(provider: &str, m: &Message) -> Value {
     match m.role {
         Role::System => json!({"role": "system", "content": m.content}),
-        Role::User => json!({"role": "user", "content": m.content}),
+        Role::User => json!({"role": "user", "content": content_with_images(m)}),
         Role::Tool => json!({
             "role": "tool",
             "tool_call_id": m.tool_call_id.clone().unwrap_or_default(),
-            "content": m.content,
+            "content": content_with_images(m),
         }),
         Role::Assistant => {
             let mut o = Map::new();
@@ -99,6 +100,18 @@ fn encode_message(provider: &str, m: &Message) -> Value {
             Value::Object(o)
         }
     }
+}
+
+/// Plain string, or `[text, image_url…]` parts when the message has images.
+fn content_with_images(m: &Message) -> Value {
+    if m.images.is_empty() {
+        return json!(m.content);
+    }
+    let mut parts = vec![json!({"type": "text", "text": m.content})];
+    for i in &m.images {
+        parts.push(json!({"type": "image_url", "image_url": {"url": i.data_url(), "detail": i.detail.as_str()}}));
+    }
+    Value::Array(parts)
 }
 
 /// Parse a Chat Completions response. Pure so it can be unit-tested.
@@ -165,6 +178,8 @@ pub(crate) fn parse_response(provider: &str, v: &Value) -> Result<ChatResponse, 
             tool_call_id: None,
             is_error: false,
             replay,
+            images: vec![],
+            prune_note: None,
         },
         usage,
     })
@@ -236,6 +251,7 @@ mod tests {
             model: kind.default_model().into(),
             api_key: "k".into(),
             reasoning,
+            supports_images: true,
         }
     }
 
@@ -312,5 +328,82 @@ mod tests {
         let v = json!({"choices": [{"message": {"tool_calls": [{"id": "c", "function": {"name": "n", "arguments": "{oops"}}]}}]});
         let r = parse_response("deepseek", &v).unwrap();
         assert_eq!(r.message.tool_calls[0].arguments["__invalid_json"], "{oops");
+    }
+
+    fn img() -> ImagePart {
+        ImagePart {
+            mime: "image/jpeg".into(),
+            data_b64: "QUJD".into(),
+            detail: ImageDetail::Low,
+        }
+    }
+
+    fn tool_turn() -> Vec<Message> {
+        let mut a = Message::assistant("");
+        a.tool_calls.push(ToolCall {
+            id: "c1".into(),
+            name: "screen_screenshot".into(),
+            arguments: json!({}),
+        });
+        a.images.push(img()); // must never be sent on an assistant message
+        vec![
+            Message::user("what's on screen?"),
+            a,
+            Message::tool_result("c1", "{\"width\":10}", false).with_images(vec![img()]),
+        ]
+    }
+
+    #[test]
+    fn deepseek_images_in_user_and_tool_messages() {
+        let mut msgs = tool_turn();
+        msgs[0].images.push(img());
+        let b = build_body(
+            &settings(ProviderKind::DeepSeek, Reasoning::Off),
+            &msgs,
+            &[],
+        );
+        let expected = json!([
+            {"role": "user", "content": [
+                {"type": "text", "text": "what's on screen?"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD", "detail": "low"}}
+            ]},
+            {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "screen_screenshot", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "c1", "content": [
+                {"type": "text", "text": "{\"width\":10}"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD", "detail": "low"}}
+            ]}
+        ]);
+        assert_eq!(b["messages"], expected);
+    }
+
+    #[test]
+    fn openai_hoists_tool_images_into_user_message() {
+        let b = build_body(
+            &settings(ProviderKind::OpenAi, Reasoning::Off),
+            &tool_turn(),
+            &[],
+        );
+        let m = b["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 4);
+        assert!(m[2]["content"].is_string());
+        assert_eq!(m[3]["role"], "user");
+        assert_eq!(m[3]["content"][0]["text"], "[Screenshot from tool call c1]");
+        assert_eq!(m[3]["content"][1]["type"], "image_url");
+    }
+
+    #[test]
+    fn text_only_models_get_a_note() {
+        let mut s = settings(ProviderKind::Custom, Reasoning::Off);
+        s.supports_images = false;
+        let b = build_body(&s, &tool_turn(), &[]);
+        assert!(!b.to_string().contains("image_url"));
+        assert!(
+            b["messages"][2]["content"]
+                .as_str()
+                .unwrap()
+                .contains("image omitted")
+        );
     }
 }

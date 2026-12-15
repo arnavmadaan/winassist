@@ -37,6 +37,7 @@ async fn main() {
     let ctx = ToolContext {
         allowed_roots: dirs::home_dir().into_iter().collect(),
         data_dir: data,
+        ..Default::default()
     };
     let out = match tool.assess(&input, &ctx) {
         Err(e) => json!({ "tool": name, "ok": false, "stage": "assess", "error": e.to_string() }),

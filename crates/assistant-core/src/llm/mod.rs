@@ -1,6 +1,7 @@
 //! Provider-neutral chat types and the [`LlmProvider`] trait.
 
 mod anthropic;
+pub mod images;
 pub mod mock;
 mod openai_compat;
 
@@ -55,6 +56,49 @@ pub struct Message {
     pub is_error: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<Replay>,
+    /// Images attached to a user or tool message (screenshots). Never sent on
+    /// assistant messages. See [`images`] for per-provider encoding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImagePart>,
+    /// For bulky tool results (window snapshots): a one-line summary that
+    /// replaces the content once the result is old. See [`images::prune`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prune_note: Option<String>,
+}
+
+/// How much detail a vision model should spend on an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageDetail {
+    Low,
+    #[default]
+    Auto,
+    High,
+}
+
+impl ImageDetail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Auto => "auto",
+            Self::High => "high",
+        }
+    }
+}
+
+/// An inline image (base64), e.g. a JPEG screenshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePart {
+    pub mime: String,
+    pub data_b64: String,
+    #[serde(default)]
+    pub detail: ImageDetail,
+}
+
+impl ImagePart {
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data_b64)
+    }
 }
 
 impl Message {
@@ -79,6 +123,8 @@ impl Message {
             tool_call_id: Some(call_id.into()),
             is_error,
             replay: None,
+            images: vec![],
+            prune_note: None,
         }
     }
     fn plain(role: Role, text: impl Into<String>) -> Self {
@@ -89,7 +135,14 @@ impl Message {
             tool_call_id: None,
             is_error: false,
             replay: None,
+            images: vec![],
+            prune_note: None,
         }
+    }
+    /// Attach images (user and tool messages only).
+    pub fn with_images(mut self, images: Vec<ImagePart>) -> Self {
+        self.images = images;
+        self
     }
 }
 
@@ -199,6 +252,18 @@ impl ProviderKind {
             Self::Custom => "llama3.1",
         }
     }
+    /// Whether this provider accepts images inside tool results. When it
+    /// doesn't, images are hoisted into a user message after the tool results
+    /// (see [`images::hoist_tool_images`]). DeepSeek: per its vision guide,
+    /// images are allowed in user and tool messages. OpenAI Chat Completions
+    /// and unknown endpoints: assume not.
+    pub fn tool_images(self) -> bool {
+        matches!(self, Self::DeepSeek | Self::Anthropic)
+    }
+    /// Whether the default model of this provider accepts images at all.
+    pub fn default_supports_images(self) -> bool {
+        !matches!(self, Self::Custom)
+    }
     pub fn suggested_models(self) -> &'static [&'static str] {
         match self {
             Self::DeepSeek => &["deepseek-flash", "deepseek-v4-pro"],
@@ -229,6 +294,9 @@ pub struct ProviderSettings {
     pub model: String,
     pub api_key: String,
     pub reasoning: Reasoning,
+    /// The model accepts image input. If false, images are replaced by a note
+    /// and `screen_screenshot` is not offered.
+    pub supports_images: bool,
 }
 
 pub fn build_provider(s: ProviderSettings) -> Result<Box<dyn LlmProvider>, LlmError> {

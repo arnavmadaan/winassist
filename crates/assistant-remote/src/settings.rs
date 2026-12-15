@@ -87,6 +87,8 @@ impl ConfigUpdate {
             base_url: url.into(),
             model: model.into(),
             reasoning: p.reasoning,
+            // The phone form doesn't show this; keep the PC's choice.
+            supports_images: current.provider.supports_images,
         };
         cfg.policy = policy;
         cfg.allowed_roots = roots;

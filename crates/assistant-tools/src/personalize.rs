@@ -797,6 +797,7 @@ mod tests {
         let ctx = ToolContext {
             allowed_roots: vec![docs.path().to_path_buf()],
             data_dir: data.path().to_path_buf(),
+            ..Default::default()
         };
         let dir = uploaded_wallpaper_dir(&ctx);
         std::fs::create_dir_all(&dir).unwrap();

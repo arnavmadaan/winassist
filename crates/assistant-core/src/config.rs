@@ -3,6 +3,7 @@
 
 use crate::llm::{ProviderKind, Reasoning};
 use crate::policy::Policy;
+use crate::screen::PixelPolicy;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -13,15 +14,103 @@ pub struct ProviderProfile {
     pub model: String,
     #[serde(default)]
     pub reasoning: Reasoning,
+    /// Override whether the model accepts images (screenshots). `None` uses the
+    /// provider default (DeepSeek, OpenAI, Claude: yes; custom: no).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_images: Option<bool>,
 }
 
 impl ProviderProfile {
+    pub fn supports_images(&self) -> bool {
+        self.supports_images
+            .unwrap_or_else(|| self.kind.default_supports_images())
+    }
     pub fn defaults(kind: ProviderKind) -> Self {
         Self {
             kind,
             base_url: kind.default_base_url().into(),
             model: kind.default_model().into(),
             reasoning: Reasoning::Off,
+            supports_images: None,
+        }
+    }
+}
+
+/// The on-screen overlay ("Sky"): hotkey, what it captures, how it acts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub enabled: bool,
+    /// Global hotkey, e.g. "Ctrl+Alt+Space".
+    pub hotkey: String,
+    /// Global hotkey that stops a running overlay task.
+    pub stop_hotkey: String,
+    /// Read the selected text when summoned.
+    pub auto_attach_selection: bool,
+    /// Attach a compact outline of the whole window when summoned (privacy: off).
+    pub auto_attach_window: bool,
+    /// Allow screenshots at all (each session still asks once unless the
+    /// screenshot chip was added).
+    pub allow_screenshots: bool,
+    /// Try Ctrl+C when UI Automation can't read the selection.
+    pub clipboard_fallback: bool,
+    /// Executables the overlay never reads or controls (case-insensitive,
+    /// `*` wildcard allowed).
+    pub blocked_apps: Vec<String>,
+    pub pixel_actions: PixelPolicy,
+    /// Offer screen tools in the main chat window too.
+    pub screen_tools_in_chat: bool,
+    /// Turn on model thinking for overlay agent tasks.
+    pub think_harder: bool,
+    /// Last language used by the Translate quick action.
+    pub translate_to: String,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "Ctrl+Alt+Space".into(),
+            stop_hotkey: "Ctrl+Alt+Escape".into(),
+            auto_attach_selection: true,
+            auto_attach_window: false,
+            allow_screenshots: true,
+            clipboard_fallback: true,
+            blocked_apps: vec![
+                "1Password.exe".into(),
+                "KeePass*.exe".into(),
+                "KeePassXC.exe".into(),
+                "Bitwarden.exe".into(),
+                "Dashlane.exe".into(),
+                "LastPass.exe".into(),
+            ],
+            pixel_actions: PixelPolicy::AskEach,
+            screen_tools_in_chat: false,
+            think_harder: false,
+            translate_to: "English".into(),
+        }
+    }
+}
+
+impl OverlayConfig {
+    /// Is `exe` (a file name like "KeePassXC.exe") on the blocked list?
+    pub fn is_blocked(&self, exe: &str) -> bool {
+        let exe = exe.to_ascii_lowercase();
+        self.blocked_apps
+            .iter()
+            .any(|p| glob_match(&p.to_ascii_lowercase(), &exe))
+    }
+}
+
+/// Minimal `*` wildcard match (patterns and text already lowercased).
+pub fn glob_match(pattern: &str, s: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == s,
+        Some((head, tail)) => {
+            s.starts_with(head)
+                && (0..=s.len() - head.len())
+                    .filter(|i| s.is_char_boundary(head.len() + i))
+                    .any(|i| glob_match(tail, &s[head.len() + i..]))
         }
     }
 }
@@ -37,6 +126,8 @@ pub struct Config {
     /// Hide to tray instead of quitting when the window is closed.
     #[serde(default = "yes")]
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub overlay: OverlayConfig,
     /// Phone access (week 3).
     #[serde(default)]
     pub remote: RemoteSettings,
@@ -100,6 +191,7 @@ impl Default for Config {
             policy: Policy::default(),
             allowed_roots: default_roots(),
             close_to_tray: true,
+            overlay: OverlayConfig::default(),
             remote: RemoteSettings::default(),
         }
     }
@@ -146,5 +238,18 @@ mod tests {
         assert_eq!(c.provider.reasoning, Reasoning::Off);
         assert!(!c.remote.enabled);
         assert_eq!(c.remote.port, 18765);
+        assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
+        assert!(c.provider.supports_images());
+    }
+
+    #[test]
+    fn blocked_apps_match_wildcards() {
+        let o = OverlayConfig::default();
+        assert!(o.is_blocked("KeePass.exe"));
+        assert!(o.is_blocked("keepass2.EXE"));
+        assert!(o.is_blocked("1password.exe"));
+        assert!(!o.is_blocked("notepad.exe"));
+        assert!(glob_match("a*b*c", "axxbyyc"));
+        assert!(!glob_match("a*b", "ab_"));
     }
 }
