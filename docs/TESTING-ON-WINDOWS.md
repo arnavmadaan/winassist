@@ -26,3 +26,24 @@ need a real Windows 10/11 machine (or the `windows-latest` CI job):
 - [ ] An approval request while hidden brings the window to the front
 - [ ] Release build has no console window; log is written to `%APPDATA%\WinAssist\winassist.log`
 - [ ] Switch provider to Claude and OpenAI with real keys; tool calls work (verify the OpenAI model id)
+
+## Week 2: settings tools
+
+Automated on `windows-latest` (`tools/settings-smoke/run.ps1`, part of the UI
+smoke workflow): dark/light/toggle, accent colour, wallpaper, taskbar
+alignment/Task View/auto-hide (each read back from the registry), argument
+rejection, `settings_open`, and clean errors for hardware the VM lacks.
+Results and screenshots land on the `ui-screenshots-<branch>` branch.
+
+Needs a real PC:
+- [ ] "Volume 30", "mute", "volume up 10" (unmutes) → the volume flyout agrees
+- [ ] Laptop: "brightness 40" → panel dims; desktop: a DDC/CI monitor follows, or a clear message if DDC/CI is off
+- [ ] "What Wi-Fi networks are around?" lists the home network as connected
+- [ ] "Connect to <saved network>" switches; "connect to <new network>" with the right password connects and the password shows as •••••• in the chat card; a wrong password fails in ≤15 s and leaves no profile (`netsh wlan show profiles`)
+- [ ] "Disconnect Wi-Fi" asks first
+- [ ] "Turn Bluetooth off/on" → Action Center toggle follows
+- [ ] "List my Bluetooth devices" shows paired headphones/mouse and which are connected
+- [ ] Put headphones in pairing mode → "pair my <name>" works; a keyboard (PIN) is sent to Settings
+- [ ] "Remove <device>" asks first and the device disappears from Settings
+- [ ] "Accent red on the taskbar" in light mode → tool notes dark mode is needed
+- [ ] "Hide the widgets button" on Windows 11 24H2+: either works or returns the warning

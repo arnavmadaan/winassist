@@ -84,7 +84,7 @@ canonicalise through the deepest existing ancestor (defeats `..` and symlinks),
 and require the result to be inside an allowed root (default: the user profile).
 Deletes go to the Recycle Bin; writes never overwrite unless asked.
 
-## ADR-012 · `windows` crate 0.61 (2026-12-15) — superseded by ADR-015
+## ADR-012 · `windows` crate 0.61 (2026-12-15) — superseded by ADR-016
 **Choice:** pin `windows = 0.61` rather than the newest (0.101).
 **Why:** 0.61 is the version the ecosystem we depend on (tray-icon, notify)
 was built and documented against, and it compiles cleanly for our APIs.
@@ -114,7 +114,90 @@ The agent keeps only the newest 2 screenshots and 2 snapshots in full.
 **Why:** keeps the `Tool` trait unchanged and the per-provider differences in
 one tested function; caps context growth.
 
-## ADR-015 · `windows` crate 0.101 (2026-12-15, supersedes ADR-012)
-**Choice:** move every crate to `windows = 0.101`, the version `uiautomation`
-0.26 pins, so there is one copy of the bindings. The week-1 code compiled
-unchanged.
+## ADR-016 · `windows` crate 0.101 (2026-12-16, supersedes ADR-012)
+**Choice:** move `assistant-tools` and `assistant-app` to `windows = 0.101`,
+with direct `windows-future`/`windows-collections` 0.101 deps for WinRT async
+and collections.
+**Why:** the Sky work needs 0.101 for `uiautomation`, and one copy of the
+bindings keeps build times and binary size down. The week 1 code compiled
+unchanged. WinRT async ops are awaited with `.join()` inside `spawn_blocking`.
+
+## ADR-017 · Settings through registry + broadcast, not undocumented COM (2026-12-16)
+**Choice:** theme, accent and taskbar options are written as the same HKCU
+values the Settings app writes, followed by `WM_SETTINGCHANGE`
+(`ImmersiveColorSet`, `WindowsThemeElement`, `TraySettings`). Auto-hide uses
+the documented `SHAppBarMessage(ABM_SETSTATE)`.
+**Why:** these values are stable across Windows 10/11 and need no admin
+rights. The alternatives (undocumented `IThemeManager2`, `ImmersiveShell`
+COM interfaces, or restarting Explorer) break between builds.
+**Cost:** the accent palette is approximated; some taskbar values (Widgets)
+are protected on recent builds, so the tool reports a warning instead of
+pretending.
+
+## ADR-018 · Brightness: WMI for panels, DDC/CI for monitors (2026-12-16)
+**Choice:** laptop panels through `root\wmi WmiMonitorBrightnessMethods`
+(via a hidden, fixed PowerShell command whose only variable is a validated
+integer), external monitors through `dxva2` DDC/CI.
+**Why:** that's the only pair of public APIs that covers both; calling WMI
+from Rust COM directly is ~200 lines of `IWbemServices` plumbing for one call.
+**Revisit:** replace the PowerShell hop with `wmi` COM if its ~300 ms start
+cost matters.
+
+## ADR-019 · Wi-Fi via Native Wifi, profiles generated for personal networks only (2026-12-16)
+**Choice:** `wlanapi` for scan/list/connect; new networks get generated
+profile XML (WPA/WPA2/WPA3-Personal, OWE, open). Enterprise networks are
+refused with an explanation. Failed new profiles are deleted.
+**Why:** WinRT `WiFiAdapter` needs a package identity/capability for some
+calls; `wlanapi` works for any desktop app and is what `netsh wlan` uses.
+
+## ADR-020 · Risk levels for settings (2026-12-16)
+**Choice:** all settings setters are `Normal` (reversible, `previous` returned)
+except anything that can take the PC offline (`wifi_disconnect`, Wi-Fi radio
+off) and `bluetooth_unpair` (needs physical re-pairing), which are `Dangerous`.
+**Why:** going offline also kills the model connection and, from week 3,
+remote access: the user could lock themselves out from their phone.
+
+## ADR-021 · Bluetooth pairing never auto-accepts a PIN (2026-12-16)
+**Choice:** custom pairing accepts only `ConfirmOnly`/`None`; PIN entry and
+PIN comparison go to `settings_open bluetooth`.
+**Why:** auto-confirming a numeric comparison removes the MITM protection it
+exists for, and WinAssist has no UI yet to show a PIN mid-tool-call.
+
+## ADR-022 · Secrets are redacted from displayed tool arguments (2026-12-16)
+**Choice:** `assistant_core::tools::redact_secrets` masks `password`,
+`passphrase`, `secret`, `api_key` and `token` arguments in the
+`ToolStarted` event and the `ConfirmRequest`, i.e. everything a person sees.
+The model and the tool still get the value.
+**Why:** a Wi-Fi password should not sit in the chat transcript or on a
+phone screen (week 3). Doing it in the agent covers every front end.
+
+## ADR-028 · Overlay as an immediate viewport, created per summon (2026-12-16)
+**Context.** The plan proposed a deferred viewport kept hidden between summons.
+In eframe 0.38 a hidden root runs no egui pass, and a hidden deferred child
+still needs the root to paint for it.
+**Decision.** The overlay is `show_viewport_immediate`, created when the
+hotkey fires and dropped on close. The root is asked to paint while hidden
+(`RequestPaintWhileHidden`) until the overlay is up.
+**Consequences.** One window less to keep in sync; summon-to-draw measured
+~10 ms on Linux and ~390 ms on a CI VM (dominated by context capture). The
+window is recreated each time, so its position is recomputed every summon.
+
+## ADR-029 · Selection read order: TextPattern → Edit control → clipboard (2026-12-16)
+**Context.** On Windows CI, UI Automation's TextPattern returned no selection
+for classic Notepad even though text was selected.
+**Decision.** After TextPattern, read Win32 Edit/RichEdit controls with
+`EM_GETSEL` + `WM_GETTEXT` (marshalled across processes by Windows, 500 ms
+timeout, texts ≤ 64k chars); only then fall back to Ctrl+C with a full
+clipboard save/restore that is hidden from clipboard history.
+**Consequences.** No clipboard churn for the most common Win32 editors.
+
+## ADR-030 · Approvals in the overlay (2026-12-16)
+**Decision.** Approval cards appear inline in the overlay and name the real
+element and app. "Allow for this task" auto-approves the rest of the turn's
+Normal-risk steps only; Dangerous actions and screenshots always ask. Stopping
+(Esc, Stop, Ctrl+Alt+Esc) denies any open card, and approvals or agent events
+that arrive after a stop are dropped.
+**Consequences.** A prompt-injected page can't turn one approval into many.
+Deviations from the plan, tracked in [features/sky.md](features/sky.md):
+no cropped screenshot on pixel-action cards yet, and screenshot consent is per
+overlay session.

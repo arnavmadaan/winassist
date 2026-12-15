@@ -257,6 +257,12 @@ fn expand_target(t: &str) -> String {
         .unwrap_or_else(|_| t.to_string())
 }
 
+/// Open a URI or file with its default handler (used for `ms-settings:` pages).
+#[cfg(windows)]
+pub fn shell_open(target: &str) -> Result<(), ToolError> {
+    platform::open(target, &[], None).map(|_| ())
+}
+
 #[cfg(windows)]
 mod platform {
     use super::ToolError;

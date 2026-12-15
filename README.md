@@ -12,7 +12,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 |---|---|---|
 | ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
 
-> Status: **week 1 of 4** (core assistant). Screenshots are from the Linux dev
+> Status: **week 2 of 4** (core assistant + Windows settings). Screenshots are from the Linux dev
 > build driven by a mock model; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## What it can do (week 1)
@@ -23,6 +23,9 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Apps & processes | list processes (CPU/RAM), open apps/files/URLs, end processes |
 | Alarms & reminders | set (once/daily/weekdays/weekly), list, cancel, snooze; toast + in-app pop-up |
 | Task Scheduler | create (once/daily/weekly/at logon), list, delete, run now — sandboxed to a `\WinAssist\` folder |
+| Look & feel (week 2) | wallpaper, light/dark mode, accent colour, taskbar (auto-hide, alignment, search, buttons) |
+| Sound & screen (week 2) | volume/mute, brightness (laptop panel + DDC/CI monitors) |
+| Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | System | OS, uptime, memory, standard folders |
 
 Coming next: Windows settings (wallpaper, dark mode, taskbar, Wi-Fi, Bluetooth),
@@ -69,7 +72,7 @@ Read more: [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md
 ```
 crates/
   assistant-core/    provider-neutral LLM layer, tool registry, policy, agent loop, config (no OS code)
-  assistant-tools/   tools: files, processes, alarms, Task Scheduler, system info (+ examples/cli.rs)
+  assistant-tools/   tools: files, processes, alarms, Task Scheduler, system info, settings, Wi-Fi, Bluetooth (+ examples/cli.rs, examples/tool.rs)
   assistant-app/     the Windows app: egui window, tray, Credential Manager, toasts
 docs/                architecture, decisions, setup, security, per-feature docs, progress log
 ```
