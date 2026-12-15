@@ -1,28 +1,96 @@
-//! Background chat worker. Runs on the tokio runtime, owns the conversation,
-//! and talks to the UI thread through channels.
+//! Background worker. Runs on the tokio runtime, owns the conversations (main
+//! chat and the on-screen overlay), and talks to the UI thread through channels.
 
 use crate::secrets;
-use assistant_core::agent::{ConfirmRequest, system_prompt};
+use assistant_core::agent::{ConfirmRequest, TurnContext, system_prompt};
 use assistant_core::config::Config;
-use assistant_core::llm::{Message, ProviderSettings, build_provider};
+use assistant_core::llm::{LlmProvider, Message, ProviderSettings, Reasoning, build_provider};
+use assistant_core::screen::{
+    CaptureOpts, ContextBundle, ReplaceTarget, ScreenBackend, ScreenSession, TargetWindow,
+};
 use assistant_core::tools::ToolContext;
 use assistant_core::{Agent, AgentEvent, Confirmer, ToolRegistry};
+use assistant_screen::prompt::{Chips, OVERLAY_ADDENDUM, context_block};
+use assistant_screen::quick::{self, QuickAction};
 use assistant_tools::alarms::Alarm;
 use async_trait::async_trait;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, mpsc, oneshot};
+
+/// Which conversation an event or approval belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session {
+    Chat,
+    Overlay,
+}
 
 pub enum Command {
     Send(String),
     Stop,
     NewChat,
     UpdateConfig(Box<Config>),
+    /// Hotkey pressed over `hwnd`: capture context and start a fresh overlay session.
+    OverlaySummon {
+        hwnd: u64,
+        summon_id: u64,
+    },
+    /// A prompt typed in the overlay. `agent` forces agent mode even with a selection.
+    OverlaySend {
+        text: String,
+        chips: Chips,
+        agent: bool,
+    },
+    OverlayQuick {
+        action: QuickAction,
+    },
+    OverlayReplace {
+        text: String,
+    },
+    OverlayUndo,
+    OverlayCopy {
+        text: String,
+    },
+    /// Close: stop any running task and give focus back to the target.
+    OverlayClose {
+        refocus: bool,
+    },
+    OverlayStop,
+    /// Move the overlay conversation into the main chat.
+    OverlayToChat,
 }
 
 pub enum UiEvent {
     Agent(AgentEvent),
-    Confirm(ConfirmRequest, oneshot::Sender<bool>),
+    Confirm(Session, ConfirmRequest, oneshot::Sender<bool>),
     AlarmFired(Alarm),
+    Overlay(OverlayEvent),
+}
+
+pub enum OverlayEvent {
+    Context {
+        summon_id: u64,
+        bundle: Box<ContextBundle>,
+    },
+    ContextFailed {
+        summon_id: u64,
+        error: String,
+        window: Option<TargetWindow>,
+    },
+    Agent(AgentEvent),
+    Quick {
+        text: String,
+        replace: bool,
+        label: String,
+    },
+    QuickFailed(String),
+    Replaced {
+        verified: bool,
+        note: Option<String>,
+    },
+    Notice(String),
+    /// The main chat now holds the overlay conversation (for "Open in chat").
+    MovedToChat,
 }
 
 /// Sends events to the UI and wakes it up (even when the window is hidden).
@@ -40,15 +108,18 @@ impl UiSink {
         let _ = self.tx.send(e);
         self.ctx.request_repaint();
     }
+    fn overlay(&self, e: OverlayEvent) {
+        self.send(UiEvent::Overlay(e));
+    }
 }
 
-struct UiConfirmer(UiSink);
+struct UiConfirmer(UiSink, Session);
 
 #[async_trait]
 impl Confirmer for UiConfirmer {
     async fn confirm(&self, req: ConfirmRequest) -> bool {
         let (tx, rx) = oneshot::channel();
-        self.0.send(UiEvent::Confirm(req, tx));
+        self.0.send(UiEvent::Confirm(self.1, req, tx));
         rx.await.unwrap_or(false)
     }
 }
@@ -59,21 +130,94 @@ fn user_name() -> String {
         .unwrap_or_else(|_| "the user".into())
 }
 
-pub async fn run(
-    mut cfg: Config,
-    registry: Arc<ToolRegistry>,
-    data_dir: std::path::PathBuf,
-    sink: UiSink,
-    mut rx: mpsc::UnboundedReceiver<Command>,
-) {
-    let fresh = |cfg: &Config| {
+fn settings(cfg: &Config, reasoning: Reasoning) -> ProviderSettings {
+    ProviderSettings {
+        kind: cfg.provider.kind,
+        base_url: cfg.provider.base_url.clone(),
+        model: cfg.provider.model.clone(),
+        api_key: secrets::get(cfg.provider.kind).unwrap_or_default(),
+        reasoning,
+        supports_images: cfg.provider.supports_images(),
+    }
+}
+
+fn provider(cfg: &Config, reasoning: Reasoning) -> Result<Arc<dyn LlmProvider>, String> {
+    build_provider(settings(cfg, reasoning))
+        .map(Arc::from)
+        .map_err(|e| format!("{e}. Open Settings to add your key."))
+}
+
+/// State of the current overlay summon.
+#[derive(Default)]
+struct OverlayState {
+    bundle: Option<ContextBundle>,
+    session: Option<Arc<ScreenSession>>,
+    history: Arc<Mutex<Vec<Message>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+    /// Last replace, for Undo.
+    replaced: Option<TargetWindow>,
+}
+
+pub struct Worker {
+    pub cfg: Config,
+    pub registry: Arc<ToolRegistry>,
+    pub data_dir: std::path::PathBuf,
+    pub sink: UiSink,
+    pub screen: Option<Arc<dyn ScreenBackend>>,
+    /// Shared with the backend: set by Esc / the stop hotkey.
+    pub stop: Arc<AtomicBool>,
+}
+
+impl Worker {
+    fn chat_prompt(&self) -> Vec<Message> {
         vec![Message::system(system_prompt(
             &user_name(),
-            &cfg.allowed_roots,
+            &self.cfg.allowed_roots,
         ))]
-    };
-    let history = Arc::new(Mutex::new(fresh(&cfg)));
+    }
+
+    fn overlay_prompt(&self) -> Vec<Message> {
+        vec![Message::system(format!(
+            "{}{OVERLAY_ADDENDUM}",
+            system_prompt(&user_name(), &self.cfg.allowed_roots)
+        ))]
+    }
+
+    fn tool_ctx(&self, session: Option<Arc<ScreenSession>>, screen: bool) -> ToolContext {
+        ToolContext {
+            allowed_roots: self.cfg.allowed_roots.clone(),
+            data_dir: self.data_dir.clone(),
+            screen: if screen { self.screen.clone() } else { None },
+            session,
+        }
+    }
+
+    fn new_session(&self, target: Option<TargetWindow>) -> Arc<ScreenSession> {
+        let mut s = ScreenSession::new(target, self.cfg.overlay.pixel_actions, self.stop.clone());
+        s.screenshots_disabled = !self.cfg.overlay.allow_screenshots;
+        s.blocked_apps = self.cfg.overlay.blocked_apps.clone();
+        Arc::new(s)
+    }
+
+    /// Screen tools are offered only with a backend, in overlay sessions (or in
+    /// chat when enabled); screenshots only for models that take images.
+    fn filter(&self, screen: bool) -> assistant_core::agent::ToolFilter {
+        let images = self.cfg.provider.supports_images();
+        let has_backend = self.screen.is_some();
+        Arc::new(move |name: &str| {
+            if !assistant_screen::is_screen_tool(name) {
+                return true;
+            }
+            screen && has_backend && (images || name != "screen_screenshot")
+        })
+    }
+}
+
+pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let history = Arc::new(Mutex::new(w.chat_prompt()));
     let mut current: Option<tokio::task::JoinHandle<()>> = None;
+    let mut ov = OverlayState::default();
+    let mut chat_session: Option<Arc<ScreenSession>> = None;
 
     while let Some(cmd) = rx.recv().await {
         match cmd {
@@ -81,34 +225,28 @@ pub async fn run(
                 if current.as_ref().is_some_and(|h| !h.is_finished()) {
                     continue; // UI prevents this; ignore just in case.
                 }
-                let settings = ProviderSettings {
-                    kind: cfg.provider.kind,
-                    base_url: cfg.provider.base_url.clone(),
-                    model: cfg.provider.model.clone(),
-                    api_key: secrets::get(cfg.provider.kind).unwrap_or_default(),
-                    reasoning: cfg.provider.reasoning,
-                };
-                let provider = match build_provider(settings) {
-                    Ok(p) => Arc::from(p),
+                let provider = match provider(&w.cfg, w.cfg.provider.reasoning) {
+                    Ok(p) => p,
                     Err(e) => {
-                        sink.send(UiEvent::Agent(AgentEvent::Error(format!(
-                            "{e}. Open Settings to add your key."
-                        ))));
-                        sink.send(UiEvent::Agent(AgentEvent::TurnDone));
+                        w.sink.send(UiEvent::Agent(AgentEvent::Error(e)));
+                        w.sink.send(UiEvent::Agent(AgentEvent::TurnDone));
                         continue;
                     }
                 };
-                let ctx = ToolContext {
-                    allowed_roots: cfg.allowed_roots.clone(),
-                    data_dir: data_dir.clone(),
-                };
-                let agent = Agent::new(provider, registry.clone(), cfg.policy.clone(), ctx);
-                let (h, s) = (history.clone(), sink.clone());
+                let screen = w.cfg.overlay.screen_tools_in_chat;
+                if screen && chat_session.is_none() {
+                    chat_session = Some(w.new_session(None));
+                }
+                w.stop.store(false, Ordering::SeqCst);
+                let ctx = w.tool_ctx(chat_session.clone().filter(|_| screen), screen);
+                let mut agent = Agent::new(provider, w.registry.clone(), w.cfg.policy.clone(), ctx);
+                agent.tool_filter = Some(w.filter(screen));
+                let (h, s) = (history.clone(), w.sink.clone());
                 current = Some(tokio::spawn(async move {
                     let mut h = h.lock().await;
                     let emit = |e: AgentEvent| s.send(UiEvent::Agent(e));
                     if agent
-                        .run_turn(&mut h, &text, &emit, &UiConfirmer(s.clone()))
+                        .run_turn(&mut h, &text, &emit, &UiConfirmer(s.clone(), Session::Chat))
                         .await
                         .is_err()
                     {
@@ -125,26 +263,325 @@ pub async fn run(
             Command::Stop => {
                 if let Some(h) = current.take() {
                     h.abort();
-                    sink.send(UiEvent::Agent(AgentEvent::Error("Stopped.".into())));
-                    sink.send(UiEvent::Agent(AgentEvent::TurnDone));
+                    w.sink
+                        .send(UiEvent::Agent(AgentEvent::Error("Stopped.".into())));
+                    w.sink.send(UiEvent::Agent(AgentEvent::TurnDone));
                 }
             }
             Command::NewChat => {
                 if let Some(h) = current.take() {
                     h.abort();
                 }
-                *history.lock().await = fresh(&cfg);
+                *history.lock().await = w.chat_prompt();
+                chat_session = None;
             }
             Command::UpdateConfig(c) => {
-                let roots_changed = c.allowed_roots != cfg.allowed_roots;
-                cfg = *c;
+                let roots_changed = c.allowed_roots != w.cfg.allowed_roots;
+                w.cfg = *c;
                 if roots_changed {
                     let mut h = history.lock().await;
                     if let Some(first) = h.first_mut() {
-                        *first = Message::system(system_prompt(&user_name(), &cfg.allowed_roots));
+                        *first = w.chat_prompt().remove(0);
+                    }
+                }
+                chat_session = None;
+            }
+
+            // ---------------------------------------------------------- overlay
+            Command::OverlaySummon { hwnd, summon_id } => {
+                if let Some(t) = ov.task.take() {
+                    t.abort();
+                }
+                w.stop.store(false, Ordering::SeqCst);
+                ov = OverlayState {
+                    history: Arc::new(Mutex::new(w.overlay_prompt())),
+                    ..Default::default()
+                };
+                let Some(screen) = w.screen.clone() else {
+                    w.sink.overlay(OverlayEvent::ContextFailed {
+                        summon_id,
+                        error: "Screen context is only available on Windows.".into(),
+                        window: None,
+                    });
+                    continue;
+                };
+                let window = match screen.window(hwnd).await {
+                    Ok(win) => win,
+                    Err(e) => {
+                        w.sink.overlay(OverlayEvent::ContextFailed {
+                            summon_id,
+                            error: e.to_string(),
+                            window: None,
+                        });
+                        continue;
+                    }
+                };
+                let session = w.new_session(Some(window.clone()));
+                ov.session = Some(session.clone());
+                if session.is_blocked(&window) {
+                    let mut b = ContextBundle::new(window);
+                    b.blocked = true;
+                    b.notes.push(format!(
+                        "{} is on your blocked-apps list, so nothing was read from it.",
+                        b.window.process_name
+                    ));
+                    ov.bundle = Some(b.clone());
+                    w.sink.overlay(OverlayEvent::Context {
+                        summon_id,
+                        bundle: Box::new(b),
+                    });
+                    continue;
+                }
+                let opts = CaptureOpts {
+                    selection: w.cfg.overlay.auto_attach_selection,
+                    clipboard_fallback: w.cfg.overlay.clipboard_fallback,
+                    ..Default::default()
+                };
+                match screen.capture_context(hwnd, opts).await {
+                    Ok(mut b) => {
+                        if w.cfg.overlay.auto_attach_window
+                            && !b.window.elevated
+                            && let Ok(s) = screen.snapshot(hwnd, Default::default()).await
+                        {
+                            b.outline = Some(assistant_screen::outline::render(
+                                &s,
+                                assistant_screen::outline::OutlineOpts { token_budget: 3000 },
+                            ));
+                        }
+                        session.set_selection(b.selection.clone());
+                        ov.bundle = Some(b.clone());
+                        w.sink.overlay(OverlayEvent::Context {
+                            summon_id,
+                            bundle: Box::new(b),
+                        });
+                    }
+                    Err(e) => {
+                        let mut b = ContextBundle::new(window.clone());
+                        b.notes.push(format!("Couldn't read the window: {e}"));
+                        ov.bundle = Some(b);
+                        w.sink.overlay(OverlayEvent::ContextFailed {
+                            summon_id,
+                            error: e.to_string(),
+                            window: Some(window),
+                        });
                     }
                 }
             }
+            Command::OverlaySend {
+                text,
+                chips,
+                agent: force_agent,
+            } => {
+                if ov.task.as_ref().is_some_and(|t| !t.is_finished()) {
+                    continue;
+                }
+                w.stop.store(false, Ordering::SeqCst);
+                let selection = ov
+                    .bundle
+                    .as_ref()
+                    .and_then(|b| b.selection.clone())
+                    .filter(|_| chips.selection);
+                // A prompt over a selection without "Agent" is a quick transform/answer.
+                if let Some(sel) = selection.filter(|_| !force_agent) {
+                    let app = ov
+                        .bundle
+                        .as_ref()
+                        .map(|b| b.window.process_name.clone())
+                        .unwrap_or_default();
+                    ov.task = Some(spawn_quick(&w, QuickAction::Custom(text), sel.text, app));
+                    continue;
+                }
+                let reasoning = if w.cfg.overlay.think_harder {
+                    Reasoning::High
+                } else {
+                    w.cfg.provider.reasoning
+                };
+                let provider = match provider(&w.cfg, reasoning) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        w.sink.overlay(OverlayEvent::Agent(AgentEvent::Error(e)));
+                        w.sink.overlay(OverlayEvent::Agent(AgentEvent::TurnDone));
+                        continue;
+                    }
+                };
+                let session = ov.session.clone().unwrap_or_else(|| w.new_session(None));
+                if !chips.selection {
+                    session.set_selection(None);
+                }
+                let mut agent = Agent::new(
+                    provider,
+                    w.registry.clone(),
+                    w.cfg.policy.clone(),
+                    w.tool_ctx(Some(session), true),
+                );
+                agent.max_steps = 24;
+                agent.tool_filter = Some(w.filter(true));
+                let turn = TurnContext {
+                    context_block: ov.bundle.as_ref().and_then(|b| context_block(b, chips)),
+                    images: vec![],
+                };
+                let (h, s) = (ov.history.clone(), w.sink.clone());
+                ov.task = Some(tokio::spawn(async move {
+                    let mut h = h.lock().await;
+                    let emit = |e: AgentEvent| s.overlay(OverlayEvent::Agent(e));
+                    if agent
+                        .run_turn_with(
+                            &mut h,
+                            &text,
+                            turn,
+                            &emit,
+                            &UiConfirmer(s.clone(), Session::Overlay),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        if h.last()
+                            .is_some_and(|m| m.role == assistant_core::llm::Role::User)
+                        {
+                            h.pop();
+                        }
+                        s.overlay(OverlayEvent::Agent(AgentEvent::TurnDone));
+                    }
+                }));
+            }
+            Command::OverlayQuick { action } => {
+                if ov.task.as_ref().is_some_and(|t| !t.is_finished()) {
+                    continue;
+                }
+                let Some(b) = ov.bundle.as_ref() else {
+                    continue;
+                };
+                let Some(sel) = b.selection.clone() else {
+                    w.sink
+                        .overlay(OverlayEvent::QuickFailed("Select some text first.".into()));
+                    continue;
+                };
+                if let QuickAction::Translate(lang) = &action
+                    && w.cfg.overlay.translate_to != *lang
+                {
+                    w.cfg.overlay.translate_to = lang.clone();
+                    let _ = w.cfg.save();
+                }
+                let app = b.window.process_name.clone();
+                ov.task = Some(spawn_quick(&w, action, sel.text, app));
+            }
+            Command::OverlayReplace { text } => {
+                let (Some(screen), Some(b)) = (w.screen.clone(), ov.bundle.clone()) else {
+                    continue;
+                };
+                let target = ReplaceTarget {
+                    window: b.window.clone(),
+                    selection: b.selection.clone(),
+                };
+                let original = b
+                    .selection
+                    .as_ref()
+                    .map(|s| s.text.clone())
+                    .unwrap_or_default();
+                let text = quick::reapply_whitespace(&original, &text);
+                ov.replaced = Some(b.window.clone());
+                let s = w.sink.clone();
+                tokio::spawn(async move {
+                    match screen.replace_selection(&target, &text).await {
+                        Ok(o) => s.overlay(OverlayEvent::Replaced {
+                            verified: o.verified,
+                            note: o.note,
+                        }),
+                        Err(e) => s.overlay(OverlayEvent::QuickFailed(format!(
+                            "Couldn't replace the text: {e}"
+                        ))),
+                    }
+                });
+            }
+            Command::OverlayUndo => {
+                let (Some(screen), Some(win)) = (w.screen.clone(), ov.replaced.clone()) else {
+                    continue;
+                };
+                let s = w.sink.clone();
+                tokio::spawn(async move {
+                    match screen.undo(&win).await {
+                        Ok(()) => s.overlay(OverlayEvent::Notice(
+                            "Undone (sent Ctrl+Z to the app).".into(),
+                        )),
+                        Err(e) => {
+                            s.overlay(OverlayEvent::QuickFailed(format!("Couldn't undo: {e}")))
+                        }
+                    }
+                });
+            }
+            Command::OverlayCopy { text } => {
+                let Some(screen) = w.screen.clone() else {
+                    continue;
+                };
+                let s = w.sink.clone();
+                tokio::spawn(async move {
+                    match screen.copy_text(&text).await {
+                        Ok(()) => s.overlay(OverlayEvent::Notice("Copied.".into())),
+                        Err(e) => s.overlay(OverlayEvent::QuickFailed(e.to_string())),
+                    }
+                });
+            }
+            Command::OverlayStop => {
+                w.stop.store(true, Ordering::SeqCst);
+                if let Some(t) = ov.task.take() {
+                    t.abort();
+                    w.sink
+                        .overlay(OverlayEvent::Agent(AgentEvent::Error("Stopped.".into())));
+                    w.sink.overlay(OverlayEvent::Agent(AgentEvent::TurnDone));
+                }
+            }
+            Command::OverlayClose { refocus } => {
+                if let Some(t) = ov.task.take() {
+                    t.abort();
+                }
+                w.stop.store(true, Ordering::SeqCst);
+                if refocus && let (Some(screen), Some(b)) = (w.screen.clone(), ov.bundle.as_ref()) {
+                    let h = b.window.hwnd;
+                    tokio::spawn(async move {
+                        let _ = screen.focus_window(h).await;
+                    });
+                }
+            }
+            Command::OverlayToChat => {
+                if let Some(h) = current.take() {
+                    h.abort();
+                }
+                let mut moved = ov.history.lock().await.clone();
+                if let Some(first) = moved.first_mut() {
+                    *first = w.chat_prompt().remove(0);
+                }
+                *history.lock().await = moved;
+                w.sink.overlay(OverlayEvent::MovedToChat);
+            }
         }
     }
+}
+
+fn spawn_quick(
+    w: &Worker,
+    action: QuickAction,
+    selection: String,
+    app: String,
+) -> tokio::task::JoinHandle<()> {
+    // Quick actions: no tools, thinking off, fast.
+    let p = provider(&w.cfg, Reasoning::Off);
+    let s = w.sink.clone();
+    tokio::spawn(async move {
+        let p = match p {
+            Ok(p) => p,
+            Err(e) => return s.overlay(OverlayEvent::QuickFailed(e)),
+        };
+        let started = std::time::Instant::now();
+        match quick::run(p.as_ref(), &action, &selection, &app).await {
+            Ok(r) => {
+                tracing::info!(ms = started.elapsed().as_millis() as u64, "sky.quick");
+                s.overlay(OverlayEvent::Quick {
+                    text: r.text,
+                    replace: r.replace,
+                    label: action.label(),
+                })
+            }
+            Err(e) => s.overlay(OverlayEvent::QuickFailed(e.to_string())),
+        }
+    })
 }

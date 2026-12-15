@@ -27,10 +27,12 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Sound & screen (week 2) | volume/mute, brightness (laptop panel + DDC/CI monitors) |
 | Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | System | OS, uptime, memory, standard folders |
+| On-screen assistant ("Sky") | **Ctrl+Alt+Space** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type and toggle through UI Automation (screenshot + pixel fallback), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |
 
-Coming next: Windows settings (wallpaper, dark mode, taskbar, Wi-Fi, Bluetooth),
-remote control from your phone over the internet with QR pairing and screen
-streaming, and a screen-aware "Sky-style" overlay. See [docs/ROADMAP.md](docs/ROADMAP.md).
+![On-screen assistant over Notepad on Windows](docs/screenshots/sky/windows-overlay.png)
+
+Coming next: remote control from your phone over the internet with QR pairing
+and screen streaming. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 

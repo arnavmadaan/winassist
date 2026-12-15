@@ -8,6 +8,7 @@
 //! * [`policy`]: risk levels and the confirmation policy for risky actions.
 //! * [`agent`]: the agent loop that ties the model, tools and the user together.
 //! * [`config`]: user settings persisted as JSON.
+//! * [`screen`]: screen-awareness types and the `ScreenBackend` trait ("Sky").
 //!
 //! Nothing in this crate touches Windows APIs, so all of it is unit-tested on
 //! any OS. Windows-specific tool implementations live in `assistant-tools`.
@@ -16,6 +17,7 @@ pub mod agent;
 pub mod config;
 pub mod llm;
 pub mod policy;
+pub mod screen;
 pub mod tools;
 
 pub use agent::{Agent, AgentEvent, Confirmer};

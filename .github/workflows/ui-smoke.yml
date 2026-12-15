@@ -20,6 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p assistant-app
+      - run: cargo build --release -p assistant-screen --example screen_probe
       - run: cargo build --release -p assistant-tools --example tool
       - uses: actions/setup-python@v5
         with:
@@ -41,6 +42,13 @@ jobs:
         env:
           GALLIUM_DRIVER: llvmpipe
         run: ./tools/ui-smoke/run.ps1
+      # Sky: UI Automation probe on Notepad, then hotkey -> overlay -> quick action -> Replace.
+      - name: Drive the on-screen assistant
+        if: always()
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/ui-smoke/overlay.ps1
       - name: Settings tools (week 2)
         if: always()
         shell: pwsh
@@ -60,10 +68,12 @@ jobs:
           REF="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
           if [ "$REF" = "main" ]; then BR=ui-screenshots; else BR="ui-screenshots-$(echo "$REF" | tr '/' '-')"; fi
           mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
+          cp screenshots/*.jpg screenshots/*.txt /tmp/pub/ 2>/dev/null || true
           if [ -d screenshots/settings ]; then mkdir /tmp/pub/settings && cp screenshots/settings/* /tmp/pub/settings/; fi
           cd /tmp/pub
           printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
-          for f in *.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
+          if [ -f overlay-results.txt ]; then printf '\n## Overlay checks\n```\n' >> README.md; cat overlay-results.txt >> README.md; printf '```\n' >> README.md; fi
+          for f in *.png *.jpg; do [ -f "$f" ] || continue; printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
           if [ -d settings ]; then
             printf '\n# Settings smoke (week 2)\n\n' >> README.md
             [ -f settings/results.md ] && cat settings/results.md >> README.md
