@@ -3,6 +3,7 @@
 
 mod icon;
 mod notify;
+mod remote;
 mod secrets;
 #[cfg(windows)]
 mod tray;
@@ -59,6 +60,8 @@ fn main() -> anyhow::Result<()> {
     let alarms = AlarmStore::open(data_dir.join("alarms.json"));
     let registry = Arc::new(assistant_tools::default_registry(alarms.clone()));
     let quitting = Arc::new(AtomicBool::new(false));
+    let (remote, inbox) = remote::Remote::new(rt.handle().clone(), data_dir.clone());
+    remote.apply(&cfg.remote, &cfg.provider.model);
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -79,8 +82,14 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
-            let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone());
+            let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone(), remote.hub.clone());
             let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+            handle.spawn(remote::bridge(
+                remote.clone(),
+                inbox,
+                sink.clone(),
+                cmd_tx.clone(),
+            ));
 
             let s = sink.clone();
             handle.spawn(
@@ -97,7 +106,7 @@ fn main() -> anyhow::Result<()> {
             ));
 
             Ok(Box::new(ui::App::new(
-                cc, cfg, cmd_tx, ui_rx, alarms, registry, quitting,
+                cc, cfg, cmd_tx, ui_rx, alarms, registry, quitting, remote,
             )))
         }),
     )

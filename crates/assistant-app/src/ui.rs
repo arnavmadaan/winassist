@@ -3,17 +3,19 @@
 use crate::secrets;
 use crate::worker::{Command, UiEvent};
 use assistant_core::agent::ConfirmRequest;
-use assistant_core::config::{Config, ProviderProfile};
+use assistant_core::config::{Config, ProviderProfile, RemoteTransport};
 use assistant_core::llm::{ProviderKind, Reasoning};
 use assistant_core::policy::{ConfirmMode, Risk};
 use assistant_core::{AgentEvent, ToolRegistry};
+use assistant_remote::protocol::PcMsg;
+use assistant_remote::tunnel::TunnelState;
 use assistant_tools::alarms::{Alarm, AlarmStore};
 use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, ViewportCommand};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 enum ToolStatus {
     Running,
@@ -24,6 +26,8 @@ enum ToolStatus {
 
 enum Item {
     User(String),
+    /// Typed on a paired phone.
+    PhoneUser(String, String),
     Assistant(String),
     Tool {
         id: String,
@@ -35,6 +39,12 @@ enum Item {
     },
     Error(String),
     Notice(String),
+}
+
+/// The "Pair a phone" window: QR code and link.
+struct PairView {
+    link: Result<String, String>,
+    qr: Option<egui::TextureHandle>,
 }
 
 struct SettingsDraft {
@@ -52,7 +62,9 @@ pub struct App {
     input: String,
     busy: bool,
     tokens: (u64, u64),
-    confirms: VecDeque<(ConfirmRequest, oneshot::Sender<bool>)>,
+    confirms: VecDeque<(ConfirmRequest, u64)>,
+    remote: Arc<crate::remote::Remote>,
+    pair: Option<PairView>,
     fired: VecDeque<Alarm>,
     alarms: Arc<AlarmStore>,
     registry: Arc<ToolRegistry>,
@@ -72,6 +84,7 @@ impl App {
         alarms: Arc<AlarmStore>,
         registry: Arc<ToolRegistry>,
         quitting: Arc<AtomicBool>,
+        remote: Arc<crate::remote::Remote>,
     ) -> Self {
         let mut style = (*cc.egui_ctx.global_style()).clone();
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
@@ -97,6 +110,8 @@ impl App {
             busy: false,
             tokens: (0, 0),
             confirms: VecDeque::new(),
+            remote,
+            pair: None,
             fired: VecDeque::new(),
             alarms,
             registry,
@@ -134,10 +149,19 @@ impl App {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 UiEvent::Agent(e) => self.on_agent(e),
-                UiEvent::Confirm(req, tx) => {
-                    self.confirms.push_back((req, tx));
+                UiEvent::Confirm(req, id) => {
+                    self.confirms.push_back((req, id));
                     crate::tray_show(ctx);
                 }
+                UiEvent::RemoteUser { text, device } => {
+                    self.items.push(Item::PhoneUser(text, device));
+                    self.busy = true;
+                }
+                UiEvent::ChatCleared => {
+                    self.items.clear();
+                    self.busy = false;
+                }
+                UiEvent::Refresh => {}
                 UiEvent::AlarmFired(a) => {
                     crate::notify::alarm(&a);
                     self.fired.push_back(a);
@@ -145,6 +169,9 @@ impl App {
                 }
             }
         }
+        // Approvals answered on a phone (or cancelled) close here too.
+        let approvals = &self.remote.hub.approvals;
+        self.confirms.retain(|(_, id)| approvals.is_pending(*id));
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
@@ -211,6 +238,10 @@ impl App {
             return;
         }
         self.items.push(Item::User(text.clone()));
+        self.remote.hub.publish(PcMsg::User {
+            text: text.clone(),
+            from: "Desktop".into(),
+        });
         self.input.clear();
         self.busy = true;
         let _ = self.cmd.send(Command::Send(text));
@@ -227,6 +258,7 @@ impl App {
                 }
                 if ui.button("New chat").clicked() {
                     let _ = self.cmd.send(Command::NewChat);
+                    self.remote.hub.publish(PcMsg::ChatCleared);
                     self.items.clear();
                     self.busy = false;
                 }
@@ -281,6 +313,25 @@ impl App {
                                     .show(ui, |ui| {
                                         ui.set_max_width(ui.available_width() * 0.8);
                                         ui.label(RichText::new(t).color(Color32::WHITE));
+                                    });
+                            });
+                        }
+                        Item::PhoneUser(t, device) => {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(37, 99, 235))
+                                    .corner_radius(10.0)
+                                    .inner_margin(8.0)
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width() * 0.8);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(format!("📱 {device}"))
+                                                    .small()
+                                                    .color(Color32::from_gray(220)),
+                                            );
+                                            ui.label(RichText::new(t).color(Color32::WHITE));
+                                        });
                                     });
                             });
                         }
@@ -425,9 +476,10 @@ impl App {
             });
         });
         if let Some(d) = decision
-            && let Some((_, tx)) = self.confirms.pop_front()
+            && let Some((_, id)) = self.confirms.pop_front()
+            && let Some(r) = self.remote.hub.approvals.resolve(id, d, "Desktop")
         {
-            let _ = tx.send(d);
+            self.remote.hub.publish(r);
         }
     }
 
@@ -462,6 +514,7 @@ impl App {
         };
         let mut open = true;
         let mut save = false;
+        let mut pair_clicked = false;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(true).default_width(440.0).max_width(ctx.content_rect().width() - 24.0).constrain(true).show(ctx, |ui| {
             ui.heading("Model provider");
             let before = d.cfg.provider.kind;
@@ -570,6 +623,45 @@ impl App {
             });
 
             ui.separator();
+            ui.heading("Phone");
+            ui.checkbox(&mut d.cfg.remote.enabled, "Let my phone reach WinAssist (chat, approvals, screen)");
+            ui.add_enabled_ui(d.cfg.remote.enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut d.cfg.remote.transport, RemoteTransport::Cloudflare, "From anywhere (Cloudflare tunnel)");
+                    ui.radio_value(&mut d.cfg.remote.transport, RemoteTransport::Lan, "Same Wi-Fi only");
+                });
+                ui.checkbox(&mut d.cfg.remote.allow_control, "Allow paired phones to control the mouse and keyboard");
+                ui.checkbox(&mut d.cfg.remote.confirm_all_from_phone, "Ask before every change requested from a phone");
+                ui.horizontal(|ui| {
+                    ui.label("Port");
+                    ui.add(egui::DragValue::new(&mut d.cfg.remote.port).range(1024..=65535));
+                });
+            });
+            let state = self.remote.state();
+            ui.label(match &state {
+                TunnelState::Stopped => "Off.".to_string(),
+                TunnelState::Starting(s) => format!("Starting: {s}…"),
+                TunnelState::Online(u) => format!("Online at {u} · {} phone(s) connected", self.remote.phones_connected()),
+                TunnelState::Failed(e) => format!("Problem: {e}"),
+            });
+            if ui.add_enabled(state.url().is_some(), egui::Button::new("Pair a phone…")).clicked() {
+                pair_clicked = true;
+            }
+            for dev in self.remote.devices() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "📱 {}  ·  paired {}{}",
+                        dev.name,
+                        dev.paired_at.with_timezone(&chrono::Local).format("%d %b"),
+                        dev.last_seen.map(|t| format!(", last seen {}", t.with_timezone(&chrono::Local).format("%d %b %H:%M"))).unwrap_or_default()
+                    ));
+                    if ui.small_button("Remove").clicked() {
+                        self.remote.revoke(&dev.id);
+                    }
+                });
+            }
+
+            ui.separator();
             ui.checkbox(&mut d.cfg.close_to_tray, "Keep running in the tray when the window is closed");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -585,11 +677,61 @@ impl App {
                 Ok(()) => d.status = "Settings saved.".into(),
                 Err(e) => d.status = format!("Could not save: {e}"),
             }
+            self.remote.apply(&cfg.remote, &cfg.provider.model);
             self.cfg = cfg.clone();
             let _ = self.cmd.send(Command::UpdateConfig(Box::new(cfg)));
         }
+        if pair_clicked {
+            let link = self.remote.pair_link();
+            let qr = link
+                .as_ref()
+                .ok()
+                .and_then(|l| assistant_remote::server::qr_rgba(l, 6))
+                .map(|(rgba, n)| {
+                    ctx.load_texture(
+                        "pair-qr",
+                        egui::ColorImage::from_rgba_unmultiplied([n, n], &rgba),
+                        egui::TextureOptions::NEAREST,
+                    )
+                });
+            self.pair = Some(PairView { link, qr });
+        }
         if !open {
             self.settings = None;
+        }
+    }
+
+    fn pair_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = &self.pair else {
+            return;
+        };
+        let mut open = true;
+        let used = !self.remote.pairing_open();
+        egui::Window::new("Pair a phone").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            match &p.link {
+                Err(e) => {
+                    ui.label(e);
+                }
+                Ok(link) if !used => {
+                    ui.label("Scan with your phone's camera, then open the link. The code works once and expires in 5 minutes.");
+                    if let Some(t) = &p.qr {
+                        ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(260.0, 260.0)));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Copy link").clicked() {
+                            ui.ctx().copy_text(link.clone());
+                        }
+                        ui.label(RichText::new("Only share it with your own phone.").weak().small());
+                    });
+                }
+                Ok(_) => {
+                    ui.label(RichText::new("Done: the code was used or has expired.").strong());
+                    ui.label("Paired phones are listed in Settings › Phone, where you can remove them.");
+                }
+            }
+        });
+        if !open {
+            self.pair = None;
         }
     }
 
@@ -622,6 +764,7 @@ impl eframe::App for App {
         });
         egui::CentralPanel::default().show(ui, |ui| self.transcript(ui));
         self.settings_window(&ctx);
+        self.pair_window(&ctx);
         self.alarm_dialog(&ctx);
         self.confirm_dialog(&ctx);
     }
