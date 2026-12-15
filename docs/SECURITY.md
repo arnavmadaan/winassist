@@ -22,6 +22,12 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Bluetooth MITM | Pairing auto-accepts only "confirm only"; PIN entry/comparison is left to Settings. Unpairing needs approval. |
 | Settings pages as a URL launcher | `settings_open` takes an enum of 28 `ms-settings:` pages, not a string. |
 | Wallpaper used to read arbitrary files | `wallpaper_set` only accepts image files inside allowed folders (or `C:\Windows\Web`). |
+| Someone else connects to the phone server | Only phones holding a paired device key get a session; pairing needs a 128-bit one-time token shown on the PC's screen (5 min, single use). Failed handshakes are throttled. |
+| Tunnel or network snooping / tampering | Every message is a NaCl box between the phone and PC keys with per-session ephemeral keys (forward secrecy); per-direction counters reject replays; any decrypt failure ends the session. |
+| Lost or stolen phone | Remove it in Settings → Phone; its live session closes within 5 s and its key is refused. Dangerous actions still need approval; "Ask before every change requested from a phone" is available. |
+| Remote control abuse | Mouse/keyboard control is off by default and needs a separate setting; screen frames are only sent while a phone viewer is open. |
+| Phone app injection | Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY`, `no-referrer`; all dynamic text is inserted with `textContent`. |
+| Malicious `cloudflared` download | Pinned version and SHA-256; a mismatch is refused. A user-installed `cloudflared` on PATH is used as is. |
 | Malformed model output | Arguments are deserialised into typed structs; invalid JSON or schema mismatches become error results the model sees, never partial execution. |
 
 ## Known gaps (tracked)
@@ -29,8 +35,12 @@ web page, a process name). The guard rails are in code, not in the prompt.
 * Toasts are attributed to PowerShell's AppUserModelID until we ship an
   installer that registers WinAssist's own.
 * No per-tool rate limit yet (a looping model is capped at 16 steps per turn).
-* Remote access (week 3) will add its own threat model: device pairing, end-to-end
-  encryption to the relay, and approvals routed to the paired phone.
+* Phone access: Cloudflare (the tunnel) serves the phone app's HTML/JS, so a
+  compromised tunnel could serve modified code to the phone. Message contents
+  stay end-to-end encrypted. Mitigation later: a stable self-hosted origin or
+  an installed app with pinned code.
+* A phone's key lives in that browser's storage; anyone who can use the
+  unlocked phone can use WinAssist. Remove lost phones in Settings → Phone.
 * The `files_read` tool can read any text file inside allowed folders; files
   with secrets (e.g. `.env`) are readable if you allow their folder. Consider
   narrowing allowed folders.
