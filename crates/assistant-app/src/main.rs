@@ -1,8 +1,11 @@
 //! WinAssist: a fast, LLM-driven assistant for Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod hotkey;
 mod icon;
 mod notify;
+mod overlay;
 mod secrets;
 #[cfg(windows)]
 mod tray;
@@ -41,6 +44,32 @@ fn init_logging(dir: &std::path::Path) {
     }
 }
 
+/// Pick the screen backend: UI Automation on Windows, or the scripted mock
+/// mail window when `WINASSIST_SCREEN_MOCK=1` (used by tests and Linux demos).
+/// The second value is the window the overlay targets when the hotkey did not
+/// report one (0 = none).
+fn screen_backend(
+    stop: Arc<AtomicBool>,
+) -> (Option<Arc<dyn assistant_screen::ScreenBackend>>, u64) {
+    if std::env::var("WINASSIST_SCREEN_MOCK").is_ok_and(|v| v == "1") {
+        let mock = assistant_screen::mock::MockBackend::demo();
+        *mock.selection.lock().unwrap() = Some(assistant_core::screen::Selection {
+            text: "hey can u send me the report by tmrw, thx".into(),
+            source: assistant_core::screen::SelectionSource::UiaTextPattern,
+            editable: true,
+            whole_value: false,
+            truncated: false,
+            caret_rect: None,
+        });
+        let hwnd = mock.window.hwnd;
+        tracing::info!("screen backend: mock");
+        return (Some(Arc::new(mock)), hwnd);
+    }
+    let backend = assistant_screen::platform_backend(stop);
+    tracing::info!(available = backend.is_some(), "screen backend: platform");
+    (backend, 0)
+}
+
 fn main() -> anyhow::Result<()> {
     let data_dir = app_dir();
     init_logging(&data_dir);
@@ -57,8 +86,17 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let alarms = AlarmStore::open(data_dir.join("alarms.json"));
-    let registry = Arc::new(assistant_tools::default_registry(alarms.clone()));
+    let registry = {
+        let mut reg = assistant_tools::default_registry(alarms.clone());
+        assistant_screen::register(&mut reg);
+        Arc::new(reg)
+    };
     let quitting = Arc::new(AtomicBool::new(false));
+
+    // The on-screen assistant ("Sky"). `stop` is shared by the stop hotkey, the
+    // overlay's Stop button and the backend's typing loops.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (screen, default_target) = screen_backend(stop.clone());
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -89,15 +127,26 @@ fn main() -> anyhow::Result<()> {
                     .run(move |a| s.send(worker::UiEvent::AlarmFired(a))),
             );
             handle.spawn(worker::run(
-                cfg.clone(),
-                registry.clone(),
-                data_dir.clone(),
-                sink,
+                worker::Worker {
+                    cfg: cfg.clone(),
+                    registry: registry.clone(),
+                    data_dir: data_dir.clone(),
+                    sink,
+                    screen,
+                    stop,
+                },
                 cmd_rx,
             ));
 
             Ok(Box::new(ui::App::new(
-                cc, cfg, cmd_tx, ui_rx, alarms, registry, quitting,
+                cc,
+                cfg,
+                cmd_tx,
+                ui_rx,
+                alarms,
+                registry,
+                quitting,
+                default_target,
             )))
         }),
     )
