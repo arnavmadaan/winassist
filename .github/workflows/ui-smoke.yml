@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   ui-smoke:
     runs-on: windows-latest
@@ -37,3 +40,16 @@ jobs:
         with:
           name: ui-screenshots
           path: screenshots/
+      # Also publish the screenshots to a branch so they can be viewed on github.com.
+      - name: Publish screenshots to the ui-screenshots branch
+        if: always()
+        shell: bash
+        run: |
+          [ -d screenshots ] || exit 0
+          mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
+          cd /tmp/pub
+          printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
+          for f in *.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
+          git init -q -b ui-screenshots
+                    git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-screenshots
