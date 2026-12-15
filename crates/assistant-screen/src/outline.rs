@@ -292,7 +292,8 @@ mod tests {
     #[test]
     fn settings_outline_golden() {
         let out = render(&settings_fixture(), OutlineOpts::default());
-        let expected = include_str!("../tests/fixtures/settings.outline.txt");
+        // Windows checkouts may turn the fixture's line endings into CRLF.
+        let expected = include_str!("../tests/fixtures/settings.outline.txt").replace("\r\n", "\n");
         assert_eq!(out, expected, "\n--- got ---\n{out}");
     }
 
