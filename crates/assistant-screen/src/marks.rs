@@ -169,7 +169,11 @@ pub fn looks_blank(rgba: &[u8]) -> bool {
         return true;
     }
     let first = &rgba[..3];
-    rgba.chunks_exact(4).step_by(97).all(|p| &p[..3] == first)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .step_by(97)
+        .all(|p| &p[..3] == first)
 }
 
 #[cfg(test)]

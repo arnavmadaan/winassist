@@ -91,7 +91,7 @@ fn grab(area: Rect, h: Option<HWND>) -> ScreenResult<Vec<u8>> {
             return Err(ScreenError::Failed("could not capture the window".into()));
         }
         // BGRA → RGBA, opaque.
-        for p in buf.chunks_exact_mut(4) {
+        for p in buf.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
             p[3] = 255;
         }
