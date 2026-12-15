@@ -1,0 +1,130 @@
+{
+ "kind": "window",
+ "name": "Settings",
+ "children": [
+  {
+   "kind": "title_bar",
+   "name": "Settings",
+   "children": [
+    {
+     "kind": "button",
+     "name": "Minimize",
+     "patterns": {
+      "invoke": true
+     }
+    },
+    {
+     "kind": "button",
+     "name": "Close",
+     "patterns": {
+      "invoke": true
+     }
+    }
+   ]
+  },
+  {
+   "kind": "pane",
+   "name": "",
+   "children": [
+    {
+     "kind": "group",
+     "name": "Navigation",
+     "children": [
+      {
+       "kind": "edit",
+       "name": "Find a setting",
+       "value": "",
+       "patterns": {
+        "value": true
+       }
+      },
+      {
+       "kind": "list",
+       "name": "",
+       "children": [
+        {
+         "kind": "list_item",
+         "name": "Home"
+        },
+        {
+         "kind": "list_item",
+         "name": "System",
+         "selected": true,
+         "patterns": {
+          "selection_item": true
+         }
+        },
+        {
+         "kind": "list_item",
+         "name": "Bluetooth & devices",
+         "patterns": {
+          "selection_item": true
+         }
+        },
+        {
+         "kind": "list_item",
+         "name": "Personalization",
+         "patterns": {
+          "selection_item": true
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "kind": "pane",
+     "name": "",
+     "children": [
+      {
+       "kind": "heading",
+       "name": "Colors"
+      },
+      {
+       "kind": "text",
+       "name": "Change the colors that appear in Windows and your apps"
+      },
+      {
+       "kind": "combo_box",
+       "name": "Choose your mode",
+       "value": "Light",
+       "expanded": false,
+       "patterns": {
+        "expand_collapse": true,
+        "value": true
+       }
+      },
+      {
+       "kind": "button",
+       "name": "Transparency effects",
+       "toggled": true,
+       "patterns": {
+        "toggle": true
+       }
+      },
+      {
+       "kind": "button",
+       "name": "Browse",
+       "patterns": {
+        "invoke": true
+       }
+      },
+      {
+       "kind": "hyperlink",
+       "name": "Get help",
+       "offscreen": true
+      },
+      {
+       "kind": "button",
+       "name": "Delete theme",
+       "enabled": false,
+       "patterns": {
+        "invoke": true
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

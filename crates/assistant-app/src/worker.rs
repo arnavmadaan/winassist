@@ -87,6 +87,7 @@ pub async fn run(
                     model: cfg.provider.model.clone(),
                     api_key: secrets::get(cfg.provider.kind).unwrap_or_default(),
                     reasoning: cfg.provider.reasoning,
+                    supports_images: cfg.provider.supports_images(),
                 };
                 let provider = match build_provider(settings) {
                     Ok(p) => Arc::from(p),
@@ -101,6 +102,7 @@ pub async fn run(
                 let ctx = ToolContext {
                     allowed_roots: cfg.allowed_roots.clone(),
                     data_dir: data_dir.clone(),
+                    ..Default::default()
                 };
                 let agent = Agent::new(provider, registry.clone(), cfg.policy.clone(), ctx);
                 let (h, s) = (history.clone(), sink.clone());

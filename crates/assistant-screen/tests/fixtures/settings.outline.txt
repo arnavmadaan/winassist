@@ -1,0 +1,17 @@
+window "Settings" [uwp: SystemSettings.exe]
+  e1 titlebar "Settings"
+    e2 button "Minimize"
+    e3 button "Close"
+  group "Navigation"
+    e4 edit "Find a setting" value=""
+    e5 list
+      e6 listitem "Home"
+      e7 listitem "System" selected
+      e8 listitem "Bluetooth & devices"
+      e9 listitem "Personalization"
+  e10 heading "Colors"
+  e11 text "Change the colors that appear in Windows and your apps"
+  e12 combobox "Choose your mode" value="Light" expandable
+  e13 toggle "Transparency effects" on
+  e14 button "Browse"
+  e16 button "Delete theme" disabled

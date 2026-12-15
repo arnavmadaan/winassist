@@ -84,8 +84,37 @@ canonicalise through the deepest existing ancestor (defeats `..` and symlinks),
 and require the result to be inside an allowed root (default: the user profile).
 Deletes go to the Recycle Bin; writes never overwrite unless asked.
 
-## ADR-012 · `windows` crate 0.61 (2026-12-15)
+## ADR-012 · `windows` crate 0.61 (2026-12-15) — superseded by ADR-015
 **Choice:** pin `windows = 0.61` rather than the newest (0.101).
 **Why:** 0.61 is the version the ecosystem we depend on (tray-icon, notify)
 was built and documented against, and it compiles cleanly for our APIs.
 **Revisit:** when a dependency moves; the upgrade is mechanical.
+
+## ADR-013 · Screen layer in its own crate, UIA on a dedicated thread (2026-12-15)
+**Choice:** new crate `assistant-screen` (dependency direction
+`assistant-app → assistant-screen → assistant-core`). The `ScreenBackend`
+trait and model types live in `assistant_core::screen` so `ToolContext` can
+carry the backend; implementations (Windows UI Automation, `MockBackend`) live
+in the screen crate. All UIA calls run on one COM (MTA) thread fed by a channel;
+every request has a timeout (2 s fast, 4 s snapshot, 6 s act) and a timed-out
+thread is abandoned and replaced. Live `UIElement`s for refs stay on that
+thread; refs count up across snapshots so old refs are detectably stale.
+**Why:** UIA on the UI thread deadlocks on our own windows and blocks on hung
+apps. Keeping COM/`image` out of core keeps core portable and testable.
+
+## ADR-014 · Multimodal messages: `Message.images` (2026-12-15)
+**Choice:** `Message` gains `images: Vec<ImagePart>` (base64 + mime + detail)
+and `prune_note`. Tools attach an image by returning `"__image"` and mark bulky
+results with `"__prunable"`; the agent moves them out of the JSON. Providers
+call `llm::images::prepare` before serializing: images are dropped on assistant
+messages, replaced by a note for text-only models, and hoisted from tool
+results into a following user message for providers without tool-result
+images (OpenAI Chat Completions, custom). DeepSeek and Claude get them inline.
+The agent keeps only the newest 2 screenshots and 2 snapshots in full.
+**Why:** keeps the `Tool` trait unchanged and the per-provider differences in
+one tested function; caps context growth.
+
+## ADR-015 · `windows` crate 0.101 (2026-12-15, supersedes ADR-012)
+**Choice:** move every crate to `windows = 0.101`, the version `uiautomation`
+0.26 pins, so there is one copy of the bindings. The week-1 code compiled
+unchanged.

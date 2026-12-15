@@ -8,6 +8,7 @@ pub mod paths;
 
 use crate::llm::ToolSpec;
 use crate::policy::Risk;
+use crate::screen::{ScreenBackend, ScreenSession};
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -17,12 +18,31 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Shared, read-only context every tool call receives.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ToolContext {
     /// Folders file tools may touch. Empty means "no restriction" (tests only).
     pub allowed_roots: Vec<PathBuf>,
     /// App data folder (alarms store, logs, ...).
     pub data_dir: PathBuf,
+    /// Screen backend for `screen_*` / `ui_*` / `input_*` tools. `None` outside
+    /// overlay sessions (unless "Screen control" is enabled for the chat).
+    pub screen: Option<Arc<dyn ScreenBackend>>,
+    /// Per-session screen state: target window, consents, stop flag.
+    pub session: Option<Arc<ScreenSession>>,
+}
+
+impl std::fmt::Debug for ToolContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolContext")
+            .field("allowed_roots", &self.allowed_roots)
+            .field("data_dir", &self.data_dir)
+            .field(
+                "screen",
+                &self.screen.as_ref().map(|s| s.name().to_string()),
+            )
+            .field("session", &self.session)
+            .finish()
+    }
 }
 
 /// What the agent learns about a call before running it.
