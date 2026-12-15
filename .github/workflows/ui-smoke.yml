@@ -45,6 +45,19 @@ jobs:
         if: always()
         shell: pwsh
         run: ./tools/settings-smoke/run.ps1
+      - name: Build debug app (pairing-link test hook)
+        if: always()
+        run: cargo build -p assistant-app
+      - uses: actions/setup-node@v4
+        if: always()
+        with:
+          node-version: "22"
+      - name: Phone access over the internet (week 3)
+        if: always()
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/remote-smoke/run.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -60,7 +73,9 @@ jobs:
           REF="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
           if [ "$REF" = "main" ]; then BR=ui-screenshots; else BR="ui-screenshots-$(echo "$REF" | tr '/' '-')"; fi
           mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
-          if [ -d screenshots/settings ]; then mkdir /tmp/pub/settings && cp screenshots/settings/* /tmp/pub/settings/; fi
+          for d in settings phone; do
+            if [ -d "screenshots/$d" ]; then mkdir -p "/tmp/pub/$d" && cp "screenshots/$d"/* "/tmp/pub/$d/"; fi
+          done
           cd /tmp/pub
           printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
           for f in *.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
@@ -68,6 +83,10 @@ jobs:
             printf '\n# Settings smoke (week 2)\n\n' >> README.md
             [ -f settings/results.md ] && cat settings/results.md >> README.md
             for f in settings/*.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
+          fi
+          if [ -d phone ]; then
+            printf '\n# Phone access (week 3)\n' >> README.md
+            for f in phone/*.png; do printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
           fi
           git init -q -b "$BR"
                     git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"

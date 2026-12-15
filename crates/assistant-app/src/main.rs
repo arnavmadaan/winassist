@@ -62,6 +62,21 @@ fn main() -> anyhow::Result<()> {
     let quitting = Arc::new(AtomicBool::new(false));
     let (remote, inbox) = remote::Remote::new(rt.handle().clone(), data_dir.clone());
     remote.apply(&cfg.remote, &cfg.provider.model);
+    // Debug builds only: write a pairing link to a file so automated tests can
+    // pair a headless browser without clicking the QR dialog.
+    #[cfg(debug_assertions)]
+    if let Ok(path) = std::env::var("WINASSIST_DEV_PAIR_LINK_FILE") {
+        let r = remote.clone();
+        rt.spawn(async move {
+            for _ in 0..120 {
+                if let Ok(link) = r.pair_link() {
+                    let _ = std::fs::write(&path, link);
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+    }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

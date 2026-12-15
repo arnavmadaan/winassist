@@ -35,5 +35,17 @@ jobs:
           targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - name: Phone web app in a real browser (demo server)
+        run: |
+          cargo build -p assistant-remote --example demo
+          ./target/debug/examples/demo 18701 > demo.log 2>&1 &
+          for i in $(seq 1 30); do grep -q PAIR_URL demo.log && break; sleep 1; done
+          cd tools/remote-smoke && npm install --no-audit --no-fund playwright@1 && npx playwright install --with-deps chromium
+          node phone.cjs "$(grep PAIR_URL ../../demo.log | cut -d= -f2-)" ../../screenshots/phone
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-demo-screenshots
+          path: screenshots/phone/
       - run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - run: cargo build --release --target x86_64-pc-windows-gnu -p assistant-app

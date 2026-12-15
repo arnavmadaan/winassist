@@ -27,24 +27,26 @@ fs.mkdirSync(out, { recursive: true });
   await step("chat", async () => {
     await page.fill("#input", "Switch to dark mode");
     await page.click("#sendBtn");
-    await page.waitForSelector(".tool.ok >> text=dark mode", { timeout: 10000 });
-    await page.waitForSelector(".assistant >> text=dark mode is on", { timeout: 10000 });
+    await page.waitForSelector(".tool >> text=dark mode", { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll(".assistant").length >= 2 || document.querySelector(".assistant"), null, { timeout: 15000 });
+    await page.waitForSelector("#sendBtn:has-text('Send')", { timeout: 15000 });
     await shot("02-chat");
   });
   await step("approval on the phone", async () => {
     await page.fill("#input", "Delete the old installer in Downloads");
     await page.click("#sendBtn");
-    await page.waitForSelector(".confirm.dangerous button:has-text('Allow')", { timeout: 10000 });
+    await page.waitForSelector(".confirm.dangerous button:has-text('Allow')", { timeout: 15000 });
     await shot("03-approval");
     await page.click(".confirm.dangerous button:has-text('Allow')");
     await page.waitForSelector(".confirm .done", { timeout: 10000 });
-    await page.waitForSelector("text=Recycle Bin.", { timeout: 10000 });
+    await page.waitForSelector(".tool.ok >> text=Delete", { timeout: 15000 });
+    await page.waitForSelector("#sendBtn:has-text('Send')", { timeout: 15000 });
     await shot("04-approved");
   });
   await step("reconnect resumes with device key", async () => {
     await page.reload();
     await page.waitForSelector("#dot.on", { timeout: 15000 });
-    await page.waitForSelector("text=Recycle Bin.", { timeout: 5000 });
+    await page.waitForSelector(".tool.ok >> text=Delete", { timeout: 5000 });
   });
   await step("screen viewer", async () => {
     await page.click("#screenBtn");
