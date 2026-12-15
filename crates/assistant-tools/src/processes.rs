@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub fn register(r: &mut ToolRegistry) {
     r.register(ProcessList)
@@ -65,10 +65,19 @@ const SCRIPT_EXTS: &[&str] = &[
     "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "msi", "scr", "lnk", "reg",
 ];
 
+/// Refresh processes only (not threads, which Linux would otherwise list too).
+fn refresh(s: &mut System) {
+    s.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::everything().without_tasks(),
+    );
+}
+
 fn snapshot() -> Result<System, ToolError> {
     let mut s = System::new()
         .map_err(|e| ToolError::Failed(anyhow::anyhow!("cannot read process list: {e:?}")))?;
-    s.refresh_processes(ProcessesToUpdate::All, true);
+    refresh(&mut s);
     Ok(s)
 }
 
@@ -109,7 +118,7 @@ impl TypedTool for ProcessList {
             let mut s = snapshot()?;
             // CPU usage needs two samples.
             std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-            s.refresh_processes(ProcessesToUpdate::All, true);
+            refresh(&mut s);
             let filter = a.name.map(|n| n.to_lowercase());
             let mut rows: Vec<(String, u32, f64, f32)> = s
                 .processes()
@@ -142,7 +151,7 @@ impl TypedTool for ProcessList {
         let list: Vec<Value> = rows
             .0
             .into_iter()
-            .map(|(n, pid, mb, cpu)| json!({"name": n, "pid": pid, "memory_mb": (mb * 10.0).round() / 10.0, "cpu_percent": (cpu * 10.0).round() / 10.0}))
+            .map(|(n, pid, mb, cpu)| json!({"name": n, "pid": pid, "memory_mb": (mb * 10.0).round() / 10.0, "cpu_percent": (f64::from(cpu) * 10.0).round() / 10.0}))
             .collect();
         Ok(json!({"total": rows.1, "processes": list}))
     }

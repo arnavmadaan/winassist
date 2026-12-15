@@ -1,0 +1,39 @@
+name: UI smoke (Windows)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  ui-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p assistant-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # CI VMs have no GPU and only OpenGL 1.1; use Mesa's software renderer next to the exe.
+      - name: Mesa llvmpipe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          foreach ($d in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+            if (Test-Path "mesa\x64\$d") { Copy-Item "mesa\x64\$d" target\release\ }
+          }
+          Get-ChildItem target\release\*.dll
+      - name: Drive the app
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/ui-smoke/run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: screenshots/

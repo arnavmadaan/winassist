@@ -221,18 +221,6 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("WinAssist");
-            ui.label(
-                RichText::new(format!(
-                    "{} · {}",
-                    self.cfg.provider.kind.label(),
-                    self.cfg.provider.model
-                ))
-                .weak(),
-            )
-            .on_hover_text(format!(
-                "Tokens this session: {} in / {} out",
-                self.tokens.0, self.tokens.1
-            ));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Settings").clicked() {
                     self.open_settings();
@@ -260,6 +248,19 @@ impl App {
                         }
                     });
                 }
+                // Whatever space is left shows the model, truncated if needed.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.cfg.provider.model).weak()).truncate(),
+                    )
+                    .on_hover_text(format!(
+                        "{} · {}\nTokens this session: {} in / {} out",
+                        self.cfg.provider.kind.label(),
+                        self.cfg.provider.model,
+                        self.tokens.0,
+                        self.tokens.1
+                    ));
+                });
             });
         });
     }
@@ -357,6 +358,11 @@ impl App {
                     .hint_text("Ask WinAssist… (Enter to send, Shift+Enter for a new line)")
                     .desired_rows(1),
             );
+            // Keep the cursor in the composer so you can just start typing.
+            let idle = self.settings.is_none() && self.confirms.is_empty() && self.fired.is_empty();
+            if idle && !edit.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                edit.request_focus();
+            }
             let enter = edit.has_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             if enter {
