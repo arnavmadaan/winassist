@@ -36,11 +36,20 @@ async fn main() {
             )
             .await
         {
-            Ok(c) => println!(
-                "context ({} ms): {}",
-                t.elapsed().as_millis(),
-                serde_json::to_string_pretty(&c).unwrap()
-            ),
+            Ok(c) => {
+                println!(
+                    "context ({} ms): {}",
+                    t.elapsed().as_millis(),
+                    serde_json::to_string_pretty(&c).unwrap()
+                );
+                match &c.selection {
+                    Some(s) => println!(
+                        "selection: {:?} editable={} whole={} {:?}",
+                        s.source, s.editable, s.whole_value, s.text
+                    ),
+                    None => println!("selection: none"),
+                }
+            }
             Err(e) => println!("context: {e}"),
         }
         let t = std::time::Instant::now();

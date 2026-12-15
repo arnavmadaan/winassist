@@ -119,6 +119,8 @@ impl TargetWindow {
 pub enum SelectionSource {
     UiaTextPattern,
     UiaValue,
+    /// Win32 Edit/RichEdit control read with EM_GETSEL/WM_GETTEXT.
+    EditControl,
     Clipboard,
 }
 

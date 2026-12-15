@@ -420,6 +420,26 @@ impl UiaState {
                 });
             }
         }
+        if b.selection.is_none()
+            && let Some((text, whole)) = super::foreground::edit_selection(hwnd(window.hwnd))
+        {
+            // Classic Edit/RichEdit control whose TextPattern selection came back empty.
+            let truncated = text.chars().count() > opts.max_selection_chars;
+            b.selection = Some(Selection {
+                text: text.chars().take(opts.max_selection_chars).collect(),
+                source: SelectionSource::EditControl,
+                editable: editable_kind && !node.read_only,
+                whole_value: whole,
+                truncated,
+                caret_rect: caret_rect(hwnd(window.hwnd)).or(Some(node.rect)),
+            });
+        }
+        tracing::debug!(
+            text_pattern = f.get_pattern::<UITextPattern>().is_ok(),
+            value_pattern = value.is_some(),
+            source = ?b.selection.as_ref().map(|s| s.source),
+            "sky.selection"
+        );
         if b.selection.is_none() {
             // Record editability so the clipboard fallback can use it.
             b.focused.as_mut().unwrap().read_only = !editable;

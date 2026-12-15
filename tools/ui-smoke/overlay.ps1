@@ -76,6 +76,16 @@ function NotepadText {
 }
 FocusNotepad
 [System.Windows.Forms.SendKeys]::SendWait("^a"); Start-Sleep -Milliseconds 300
+# What managed UI Automation sees (diagnostic only).
+try {
+  $w = $AE::FromHandle((Get-Process -Id $np.Id).MainWindowHandle)
+  $c = New-Object System.Windows.Automation.PropertyCondition($AE::HasKeyboardFocusProperty, $true)
+  $f = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+  $p = $null
+  if ($f -and $f.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$p)) {
+    Write-Host ("PS UIA selection: '" + (($p.GetSelection() | ForEach-Object { $_.GetText(-1) }) -join "|") + "' class=" + $f.Current.ClassName)
+  } else { Write-Host "PS UIA: focused element has no TextPattern (class=$($f.Current.ClassName))" }
+} catch { Write-Host "PS UIA diagnostic failed: $_" }
 
 # 1. What the screen layer sees.
 if (Test-Path $Probe) {
@@ -85,7 +95,7 @@ if (Test-Path $Probe) {
   Set-Content (Join-Path $Out "probe.txt") $log
   Write-Host $log
   Check "probe-sees-notepad" ($log -match "(?i)notepad") "foreground window is Notepad"
-  Check "probe-selection" ($log -match "tmrw") "selection captured through UI Automation"
+  Check "probe-selection" ($log -match 'selection: \w+ .*tmrw') (($log -split "`n" | Select-String "^selection:") -join " ")
   if (Test-Path (Join-Path $probeOut "screenshot.jpg")) { Copy-Item (Join-Path $probeOut "screenshot.jpg") (Join-Path $Out "10-probe-screenshot.jpg") }
 } else { Check "probe-built" $false "missing $Probe" }
 

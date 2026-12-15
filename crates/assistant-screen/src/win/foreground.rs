@@ -397,3 +397,58 @@ pub fn cursor_pos() -> (i32, i32) {
     let _ = unsafe { GetCursorPos(&mut p) };
     (p.x, p.y)
 }
+
+/// Selection of a classic Win32 Edit/RichEdit control that has keyboard focus
+/// in `h`'s thread, read with `EM_GETSEL` + `WM_GETTEXT` (both marshalled
+/// across processes by Windows). Used when UI Automation's TextPattern gives
+/// nothing. Returns `(selected text, selection is the whole text)`.
+pub fn edit_selection(h: HWND) -> Option<(String, bool)> {
+    const EM_GETSEL: u32 = 0x00B0;
+    let (_, tid) = pid_of(h);
+    let mut gi = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetGUIThreadInfo(tid, &mut gi).ok()?;
+        let f = gi.hwndFocus;
+        if f.0.is_null() {
+            return None;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(f, &mut class);
+        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]).to_ascii_lowercase();
+        if !(class.starts_with("edit") || class.contains("richedit")) {
+            return None;
+        }
+        let send = |msg: u32, w: usize, l: isize| -> Option<usize> {
+            let mut out = 0usize;
+            let r = SendMessageTimeoutW(
+                f,
+                msg,
+                windows::Win32::Foundation::WPARAM(w),
+                LPARAM(l),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                500,
+                Some(&mut out),
+            );
+            (r.0 != 0).then_some(out)
+        };
+        let sel = send(EM_GETSEL, 0, 0)?;
+        let (start, end) = ((sel & 0xFFFF), ((sel >> 16) & 0xFFFF));
+        if end <= start {
+            return None;
+        }
+        let len = send(WM_GETTEXTLENGTH, 0, 0)?;
+        // Texts over 64k characters can't be addressed by the packed EM_GETSEL result.
+        if len == 0 || len > 0xFFFF {
+            return None;
+        }
+        let mut buf = vec![0u16; len + 1];
+        let got = send(WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize)?;
+        let all = &buf[..got.min(len)];
+        let text = String::from_utf16_lossy(all.get(start..end.min(all.len()))?);
+        let whole = start == 0 && end >= all.len();
+        Some((text, whole))
+    }
+}

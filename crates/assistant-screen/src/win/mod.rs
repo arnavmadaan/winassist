@@ -111,8 +111,11 @@ impl WinBackend {
 /// coordinates only agree in physical pixels when we're Per-Monitor (V2) aware.
 fn log_dpi_awareness() {
     use windows::Win32::UI::HiDpi::{
-        GetAwarenessFromDpiAwarenessContext, GetThreadDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetAwarenessFromDpiAwarenessContext,
+        GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
     };
+    // Fails harmlessly if a manifest or winit already chose an awareness.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let a = unsafe { GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) };
     // 0 unaware, 1 system aware, 2 per-monitor aware.
     if a.0 == 2 {
