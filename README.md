@@ -12,7 +12,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 |---|---|---|
 | ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
 
-> Status: **week 2 of 4** (core assistant + Windows settings). Screenshots are from the Linux dev
+> Status: **week 3 of 4** (core assistant, Windows settings, phone access). Screenshots are from the Linux dev
 > build driven by a mock model; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## What it can do (week 1)
@@ -25,6 +25,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Task Scheduler | create (once/daily/weekly/at logon), list, delete, run now — sandboxed to a `\WinAssist\` folder |
 | Look & feel (week 2) | wallpaper, light/dark mode, accent colour, taskbar (auto-hide, alignment, search, buttons) |
 | Sound & screen (week 2) | volume/mute, brightness (laptop panel + DDC/CI monitors) |
+| Phone access (week 3) | pair by QR, chat and approve from anywhere (end-to-end encrypted over a Cloudflare tunnel), live screen with optional remote control, and a Settings screen to change Windows and WinAssist settings from the phone |
 | Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | System | OS, uptime, memory, standard folders |
 | On-screen assistant ("Sky") | **Ctrl+Alt+Space** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type and toggle through UI Automation (screenshot + pixel fallback), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |
@@ -75,6 +76,7 @@ Read more: [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md
 crates/
   assistant-core/    provider-neutral LLM layer, tool registry, policy, agent loop, config (no OS code)
   assistant-tools/   tools: files, processes, alarms, Task Scheduler, system info, settings, Wi-Fi, Bluetooth (+ examples/cli.rs, examples/tool.rs)
+  assistant-remote/  phone remote: pairing, NaCl-encrypted WebSocket, embedded PWA, screen streaming, tunnels
   assistant-app/     the Windows app: egui window, tray, Credential Manager, toasts
 docs/                architecture, decisions, setup, security, per-feature docs, progress log
 ```

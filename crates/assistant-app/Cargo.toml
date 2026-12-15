@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 assistant-core = { path = "../assistant-core" }
 assistant-tools = { path = "../assistant-tools" }
+assistant-remote = { path = "../assistant-remote" }
 assistant-screen = { path = "../assistant-screen" }
 anyhow.workspace = true
 async-trait.workspace = true

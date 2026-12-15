@@ -6,6 +6,7 @@ mod hotkey;
 mod icon;
 mod notify;
 mod overlay;
+mod remote;
 mod secrets;
 #[cfg(windows)]
 mod tray;
@@ -92,6 +93,27 @@ fn main() -> anyhow::Result<()> {
         Arc::new(reg)
     };
     let quitting = Arc::new(AtomicBool::new(false));
+    let (remote, inbox) = remote::Remote::new(rt.handle().clone(), data_dir.clone());
+    remote.apply(&cfg.remote, &cfg.provider.model);
+    remote.set_tools(&registry);
+    remote.set_config(&cfg, None);
+    // Debug builds only: write a pairing link to a file so automated tests can
+    // pair a headless browser without clicking the QR dialog.
+    #[cfg(debug_assertions)]
+    if let Ok(path) = std::env::var("WINASSIST_DEV_PAIR_LINK_FILE") {
+        let r = remote.clone();
+        // Writes a fresh one-time link whenever the test deletes the file.
+        rt.spawn(async move {
+            loop {
+                if !std::path::Path::new(&path).exists()
+                    && let Ok(link) = r.pair_link()
+                {
+                    let _ = std::fs::write(&path, link);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+    }
 
     // The on-screen assistant ("Sky"). `stop` is shared by the stop hotkey, the
     // overlay's Stop button and the backend's typing loops.
@@ -117,8 +139,14 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
-            let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone());
+            let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone(), remote.hub.clone());
             let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+            handle.spawn(remote::bridge(
+                remote.clone(),
+                inbox,
+                sink.clone(),
+                cmd_tx.clone(),
+            ));
 
             let s = sink.clone();
             handle.spawn(
@@ -146,6 +174,7 @@ fn main() -> anyhow::Result<()> {
                 alarms,
                 registry,
                 quitting,
+                remote,
                 default_target,
             )))
         }),

@@ -171,6 +171,45 @@ The model and the tool still get the value.
 **Why:** a Wi-Fi password should not sit in the chat transcript or on a
 phone screen (week 3). Doing it in the agent covers every front end.
 
+## ADR-023 · Phone access through a quick tunnel, crypto end to end (2026-12-16)
+**Choice:** the PC runs a local server; a Cloudflare quick tunnel
+(`cloudflared`, no account) exposes it. All chat/approval/screen traffic is
+NaCl-box encrypted between the phone's and PC's keys, so the tunnel only
+carries ciphertext. LAN mode is the fallback.
+**Why:** "works from anywhere" with zero infrastructure and zero cost for a
+personal tool; no server for us to run or secure. A self-hosted relay or a
+named tunnel can slot in behind the same `Tunnel` type later.
+**Cost:** the address changes every start (re-scan), Cloudflare serves the
+page code, and trycloudflare has no uptime guarantee.
+
+## ADR-024 · NaCl box with tweetnacl in the browser (2026-12-16)
+**Choice:** `crypto_box` 0.9 (RustCrypto) on the PC, tweetnacl 1.0.3 on the
+phone; static device keys for authentication, ephemeral keys per session,
+message counters against replay.
+**Why:** byte-compatible, audited, tiny, and no dependency on WebCrypto
+X25519 support (patchy on older phones). A Noise handshake would be more
+formal; this is the minimum that gives mutual auth + forward secrecy.
+
+## ADR-025 · Screen as JPEG frames first (2026-12-16)
+**Choice:** GDI `BitBlt` → downscale → JPEG q60, ≤10 fps, only while a phone
+viewer is open; frames skip when the socket is busy.
+**Why:** works through any tunnel and inside the same encrypted channel with
+~150 lines; WebRTC/H.264 needs STUN/TURN, an encoder and DTLS keying that
+would bypass our encryption. Revisit for smoother video.
+
+## ADR-026 · Approvals answered anywhere, first answer wins (2026-12-16)
+**Choice:** `Hub::approvals` holds each pending request; the desktop dialog
+and every phone can resolve it, everyone is told who did.
+**Why:** the user may be at the PC or away; waiting on one fixed device
+would stall the agent. Stop/New chat deny anything still open.
+
+## ADR-027 · Debug-only pairing hook for tests (2026-12-16)
+**Choice:** `WINASSIST_DEV_PAIR_LINK_FILE` writes a pairing link to a file,
+compiled only into debug builds (`cfg(debug_assertions)`).
+**Why:** lets CI pair a headless browser with the real app without clicking
+the QR dialog, while release builds have no way to mint a token except the
+on-screen button.
+
 ## ADR-028 · Overlay as an immediate viewport, created per summon (2026-12-16)
 **Context.** The plan proposed a deferred viewport kept hidden between summons.
 In eframe 0.38 a hidden root runs no egui pass, and a hidden deferred child
@@ -201,3 +240,24 @@ that arrive after a stop are dropped.
 Deviations from the plan, tracked in [features/sky.md](features/sky.md):
 no cropped screenshot on pixel-action cards yet, and screenshot consent is per
 overlay session.
+
+## ADR-031 · Phone settings run tools directly, not through the model (2026-12-16)
+**Choice:** the phone Settings screen sends `tool` requests that the worker
+runs with the same assess → policy → approval path as a model call, limited
+to an allowlist of settings tools (`PHONE_TOOLS`). WinAssist's own settings
+are edited with `get_config`/`set_config`; the update type has no phone-access
+fields.
+**Why:** a settings switch should be instant and deterministic, and should
+work without an API key or tokens. Reusing the tools keeps one
+implementation and one safety model. Keeping phone-access settings PC-only
+means a paired phone can't escalate itself (for example turn on mouse
+control or switch off "ask before every change from a phone").
+
+## ADR-032 · Announce a quick tunnel only once it resolves (2026-12-16)
+**Choice:** after `cloudflared` prints the address, WinAssist checks it over
+DNS-over-HTTPS (cloudflare-dns.com) and fetches the manifest through it
+before reporting *Online*.
+**Why:** the first Windows CI run showed the phone getting
+`ERR_NAME_NOT_RESOLVED` when it opened the link immediately. Asking the OS
+resolver too early could also cache a negative answer, hence DoH first.
+

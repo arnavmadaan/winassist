@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>WinAssist</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="title"><span id="dot" class="dot off"></span><span id="pcname">WinAssist</span></div>
+  <div class="actions">
+    <button id="setBtn" title="Settings" disabled>Settings</button>
+    <button id="screenBtn" title="Show screen" disabled>Screen</button>
+    <button id="newBtn" title="New chat" disabled>New</button>
+  </div>
+</header>
+
+<main id="chat" aria-live="polite"></main>
+
+<section id="unpaired" class="center hidden">
+  <h1>Not paired yet</h1>
+  <p>On your PC open <b>WinAssist → Settings → Phone</b>, choose <b>Pair a phone</b> and scan the QR code with this phone's camera.</p>
+  <p class="muted">The code works once and expires after 5 minutes. Everything between this phone and your PC is end-to-end encrypted.</p>
+</section>
+
+<footer id="composer">
+  <textarea id="input" rows="1" placeholder="Ask WinAssist…" disabled></textarea>
+  <button id="sendBtn" disabled>Send</button>
+</footer>
+
+<section id="screen" class="hidden">
+  <div class="screenbar">
+    <button id="closeScreen">Close</button>
+    <label class="hidden" id="controlLabel"><input type="checkbox" id="controlToggle"> Control</label>
+    <span id="screenInfo" class="muted"></span>
+  </div>
+  <div id="screenWrap"><img id="screenImg" alt="PC screen"></div>
+  <div id="keys" class="hidden">
+    <input id="typeBox" placeholder="Type on the PC…" autocomplete="off">
+    <button data-key="enter">⏎</button><button data-key="backspace">⌫</button><button data-key="escape">Esc</button>
+  </div>
+</section>
+
+<section id="settings" class="hidden">
+  <div class="setbar">
+    <button id="closeSettings">Close</button>
+    <div class="tabs" role="tablist">
+      <button id="tabPc" class="tab on" role="tab">This PC</button>
+      <button id="tabApp" class="tab" role="tab">WinAssist</button>
+    </div>
+  </div>
+  <div id="pcPane" class="pane">
+    <div class="card" id="secAppearance">
+      <h2>Appearance</h2>
+      <div class="field"><span>Mode</span><div class="seg"><button id="themeLight">Light</button><button id="themeDark">Dark</button></div></div>
+      <div class="field"><span>Accent colour</span><div class="inline"><input type="color" id="accentPick" value="#0078d4"><button id="accentApply">Apply</button><button id="accentAuto">Automatic</button></div></div>
+      <div class="field col"><span>Wallpaper</span>
+        <div class="inline"><select id="wallList"><option value="">Built-in pictures…</option></select><button id="wallUse">Use</button></div>
+        <div class="inline"><label class="filebtn">Send a photo from this phone<input type="file" id="wallFile" accept="image/*"></label>
+          <select id="wallStyle"><option value="fill">Fill</option><option value="fit">Fit</option><option value="stretch">Stretch</option><option value="center">Center</option><option value="span">Span</option><option value="tile">Tile</option></select></div>
+        <div class="muted" id="wallNow"></div>
+      </div>
+      <div class="status" data-for="appearance"></div>
+    </div>
+    <div class="card" id="secTaskbar">
+      <h2>Taskbar</h2>
+      <div class="field"><span>Icons</span><div class="seg"><button id="tbLeft">Left</button><button id="tbCenter">Centre</button></div></div>
+      <label class="field"><span>Hide automatically</span><input type="checkbox" id="tbAutoHide"></label>
+      <label class="field"><span>Task View button</span><input type="checkbox" id="tbTaskView"></label>
+      <label class="field"><span>Widgets button</span><input type="checkbox" id="tbWidgets"></label>
+      <div class="field"><span>Search</span><select id="tbSearch"><option value="hidden">Hidden</option><option value="icon">Icon</option><option value="icon_and_label">Icon and label</option><option value="box">Search box</option></select></div>
+      <div class="status" data-for="taskbar"></div>
+    </div>
+    <div class="card" id="secSound">
+      <h2>Sound and screen</h2>
+      <div class="field"><span>Volume <b id="volVal"></b></span><input type="range" id="vol" min="0" max="100"></div>
+      <label class="field"><span>Mute</span><input type="checkbox" id="mute"></label>
+      <div class="status" data-for="sound"></div>
+      <div class="field"><span>Brightness <b id="briVal"></b></span><input type="range" id="bri" min="0" max="100"></div>
+      <div class="status" data-for="brightness"></div>
+    </div>
+    <div class="card" id="secWifi">
+      <h2>Wi-Fi</h2>
+      <div class="field"><span>Wi-Fi radio</span><div class="seg"><button id="wifiOn">On</button><button id="wifiOff">Off</button></div></div>
+      <div class="inline"><button id="wifiScan">Find networks</button><button id="wifiDisc">Disconnect</button></div>
+      <div id="wifiNets" class="list"></div>
+      <div class="status" data-for="wifi"></div>
+    </div>
+    <div class="card" id="secBt">
+      <h2>Bluetooth</h2>
+      <div class="field"><span>Bluetooth <b id="btState"></b></span><div class="seg"><button id="btOn">On</button><button id="btOff">Off</button></div></div>
+      <div class="inline"><button id="btScan">Find nearby devices</button></div>
+      <div id="btDevs" class="list"></div>
+      <div class="status" data-for="bt"></div>
+    </div>
+    <div class="card">
+      <h2>Open on the PC</h2>
+      <div class="inline"><select id="pageSel"></select><button id="pageOpen">Open</button></div>
+      <div class="status" data-for="page"></div>
+    </div>
+  </div>
+  <div id="appPane" class="pane hidden">
+    <div class="card">
+      <h2>Model provider</h2>
+      <div class="field"><span>Provider</span><select id="cfgKind"></select></div>
+      <div class="field col"><span>Model</span><input id="cfgModel" list="cfgModels" autocomplete="off"><datalist id="cfgModels"></datalist></div>
+      <div class="field col"><span>Base URL</span><input id="cfgUrl" autocomplete="off" inputmode="url"></div>
+      <div class="field"><span>Reasoning</span><select id="cfgReason"><option value="off">Off (fastest)</option><option value="low">Low</option><option value="high">High</option></select></div>
+      <div class="field col"><span>API key <b id="cfgKeyState"></b></span><input id="cfgKey" type="password" placeholder="Paste a new key to replace it" autocomplete="off"></div>
+    </div>
+    <div class="card">
+      <h2>Safety</h2>
+      <label class="field"><span>Ask before risky actions only</span><input type="radio" name="confirm" value="dangerous_only" id="cfgDanger"></label>
+      <label class="field"><span>Ask before every change</span><input type="radio" name="confirm" value="all_changes" id="cfgAll"></label>
+      <details><summary>Enabled tools</summary><div id="cfgTools" class="list"></div></details>
+    </div>
+    <div class="card">
+      <h2>Allowed folders</h2>
+      <div class="muted">File tools can only read and change things inside these folders on the PC.</div>
+      <div id="cfgRoots" class="list"></div>
+      <div class="inline"><input id="cfgNewRoot" placeholder="C:\Users\you\Documents" autocomplete="off"><button id="cfgAddRoot">Add</button></div>
+    </div>
+    <div class="card">
+      <label class="field"><span>Keep running in the tray when the window is closed</span><input type="checkbox" id="cfgTray"></label>
+    </div>
+    <div class="card">
+      <h2>Phone access</h2>
+      <div class="muted" id="cfgRemote"></div>
+      <div class="muted">For safety these can only be changed on the PC.</div>
+    </div>
+    <div class="savebar"><button id="cfgSave" class="primary">Save settings</button><span id="cfgStatus" class="muted"></span></div>
+  </div>
+</section>
+
+<div id="sheet" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+<script src="vendor/nacl-fast.min.js"></script>
+<script src="app.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

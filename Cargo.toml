@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/assistant-core", "crates/assistant-tools", "crates/assistant-screen", "crates/assistant-app"]
+members = ["crates/assistant-core", "crates/assistant-tools", "crates/assistant-screen", "crates/assistant-remote", "crates/assistant-app"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.92"
+
 
 [workspace.dependencies]
 anyhow = "1"

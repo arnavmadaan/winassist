@@ -1,5 +1,41 @@
 # Progress log
 
+## 2026-12-16 · Week 3: phone access (PR #3)
+
+**Built**
+- `assistant-remote`: QR pairing (one-time 128-bit token, 5 min), device keys,
+  end-to-end NaCl box sessions with ephemeral keys and replay counters, axum
+  WebSocket server, embedded phone web app (strict CSP), shared chat history
+  and approvals (first answer wins), JPEG screen streaming, optional mouse and
+  keyboard control, Cloudflare quick tunnel (pinned `cloudflared`) with LAN
+  fallback. See [features/remote.md](features/remote.md).
+- Phone **Settings** screen: every week 2 Windows setting (theme, accent,
+  wallpaper incl. a photo from the phone, taskbar, volume, brightness, Wi-Fi,
+  Bluetooth, Settings pages) and WinAssist's own settings (provider, model,
+  key, safety, tools, folders). Phone-access settings stay PC-only.
+- New `wallpaper_list` tool (37 tools).
+- Merged with Sky (PR #1): chat approvals reach phones, overlay approvals stay
+  on the desktop.
+
+**Found and fixed on Windows CI**
+- The QR link was shown before the new tunnel address resolved
+  (`ERR_NAME_NOT_RESOLVED` on the phone). WinAssist now waits until the
+  address resolves (DNS-over-HTTPS) and serves the app (ADR-032).
+
+**Verified on `windows-latest` (run 49668505199, real exe, real Cloudflare tunnel)**
+- Phone flow in a Pixel 7 browser over the internet: pair, chat, approve a
+  delete on the phone (file went to the Recycle Bin), reconnect, live screen.
+- Phone Settings: dark mode, accent colour, taskbar left, built-in wallpaper,
+  uploaded photo as wallpaper, "Wi-Fi off" denied on the phone's approval
+  sheet, model and folder changed, bad folder refused. Registry and
+  `config.json` checked afterwards: 6/6 pass, phone-access settings untouched.
+- Sky overlay checks and week 1–2 smoke runs still pass; CI (fmt, clippy,
+  tests on Windows MSVC and Linux) green.
+
+![Desktop after phone changes](images/week3/desktop-after-phone-settings.png)
+![Phone Settings on Windows](images/week3/01-this-pc.png)
+![Live screen on the phone](images/week3/05-screen.png)
+
 ## 2026-12-16 · Sky: on-screen assistant, S0–S7 (PR #1)
 
 **Built** ([features/sky.md](features/sky.md), plan in [plans/sky.md](plans/sky.md))

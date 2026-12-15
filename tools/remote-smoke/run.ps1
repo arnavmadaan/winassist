@@ -1,0 +1,89 @@
+# Week 3 phone-access smoke test on GitHub Actions windows-latest.
+# Starts the real WinAssist (debug build, for the pairing-link hook) with phone
+# access over a real Cloudflare quick tunnel, then drives the phone web app in a
+# phone-sized Chromium over the internet: pair, chat, approve, reconnect, live
+# screen with remote control. Falls back to LAN mode if the tunnel can't start.
+param([string]$Exe = "target\debug\winassist.exe", [string]$Out = "screenshots\phone")
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+New-Item -ItemType Directory -Force $Out | Out-Null
+function Shot($name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+
+$dl = Join-Path $env:USERPROFILE "Downloads"
+New-Item -ItemType Directory -Force $dl | Out-Null
+Set-Content (Join-Path $dl "old-installer.exe") "not really an installer"
+$cfgDir = Join-Path $env:APPDATA "WinAssist"
+New-Item -ItemType Directory -Force $cfgDir | Out-Null
+Copy-Item target\release\*.dll (Split-Path $Exe) -ErrorAction SilentlyContinue  # Mesa GL
+
+$mock = Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden
+$mode = "tunnel"
+foreach ($transport in @("cloudflare", "lan")) {
+  "{""provider"":{""kind"":""custom"",""base_url"":""http://127.0.0.1:18090/v1"",""model"":""scripted-test-model"",""reasoning"":""off""},""remote"":{""enabled"":true,""transport"":""$transport"",""port"":18766,""allow_control"":true}}" | Set-Content (Join-Path $cfgDir "config.json")
+  $link = Join-Path $env:TEMP "pair-link.txt"; Remove-Item $link -ErrorAction SilentlyContinue
+  $env:WINASSIST_DEV_PAIR_LINK_FILE = $link
+  $app = Start-Process $Exe -PassThru
+  for ($i = 0; $i -lt 120 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+  if (Test-Path $link) { $mode = $transport; break }
+  Write-Host "no pairing link with transport=$transport"
+  Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 20
+  Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2
+}
+if (-not (Test-Path $link)) { Write-Host "phone access never came online"; exit 1 }
+$url = Get-Content $link -Raw
+Write-Host "mode: $mode, link host: $(([uri]$url).Host)"
+Start-Sleep -Seconds 5  # let the tunnel's DNS settle
+
+Push-Location tools\remote-smoke
+npm install --no-audit --no-fund playwright@1 | Out-Null
+npx playwright install chromium | Out-Null
+Pop-Location
+$env:NODE_PATH = (Resolve-Path tools\remote-smoke\node_modules).Path
+node tools\remote-smoke\phone.cjs $url $Out
+$code = $LASTEXITCODE
+Shot "desktop-after-phone"
+Write-Host "installer still there: $(Test-Path (Join-Path $dl 'old-installer.exe')) (expected False: the phone approved the delete)"
+
+# Phone Settings screen: change Windows settings and WinAssist settings from
+# the phone, then check the registry and config.json on the PC.
+Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+$url2 = Get-Content $link -Raw
+$extra = Join-Path $env:USERPROFILE "PhoneAdded"; New-Item -ItemType Directory -Force $extra | Out-Null
+$env:WINDOWS = "1"
+node tools\remote-smoke\phone-settings.cjs $url2 (Join-Path $Out "settings") $extra
+$code2 = $LASTEXITCODE
+Start-Sleep -Seconds 2
+Shot "desktop-after-phone-settings"
+$p = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+$adv = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+$wall = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
+$cfg = Get-Content (Join-Path $cfgDir "config.json") -Raw | ConvertFrom-Json
+$checks = [ordered]@{
+  "dark mode set from phone" = ($p.AppsUseLightTheme -eq 0)
+  "taskbar left set from phone" = ($adv.TaskbarAl -eq 0)
+  "phone photo is the wallpaper" = ($wall -like "*\wallpapers\phone-*.jpg")
+  "model changed from phone" = ($cfg.provider.model -eq "phone-picked-model")
+  "folder added from phone" = (@($cfg.allowed_roots) -contains $extra)
+  "phone access settings untouched" = ($cfg.remote.allow_control -eq $true -and $cfg.remote.enabled -eq $true)
+}
+$checks.GetEnumerator() | ForEach-Object { Write-Host ("{0}: {1}" -f $_.Key, $_.Value) }
+$failed = @($checks.GetEnumerator() | Where-Object { -not $_.Value }).Count
+if ($env:GITHUB_STEP_SUMMARY) {
+  "`n### Phone Settings screen`n`n| check | pass |`n|---|---|" | Add-Content $env:GITHUB_STEP_SUMMARY
+  $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" | Add-Content $env:GITHUB_STEP_SUMMARY }
+}
+$checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set-Content (Join-Path $Out "settings-checks.md")
+
+Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 25
+if ($env:GITHUB_STEP_SUMMARY) { "## Phone access`n`nTransport: **$mode**. Playwright exit code: $code." | Add-Content $env:GITHUB_STEP_SUMMARY }
+Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+Stop-Process -Id $mock.Id -ErrorAction SilentlyContinue
+if ($code -ne 0 -or $code2 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, failed checks $failed"; exit 1 }
+if (Test-Path (Join-Path $dl 'old-installer.exe')) { Write-Host "delete approved on the phone did not happen"; exit 1 }

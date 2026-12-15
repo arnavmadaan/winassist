@@ -48,6 +48,22 @@ Needs a real PC:
 - [ ] "Accent red on the taskbar" in light mode → tool notes dark mode is needed
 - [ ] "Hide the widgets button" on Windows 11 24H2+: either works or returns the warning
 
+## Week 3: phone access
+
+Automated: `tools/remote-smoke/run.ps1` starts the real app with a Cloudflare
+quick tunnel on `windows-latest` and drives the phone app over the internet
+(pair, chat, approve a delete, reconnect, screen, control).
+
+On a real PC and phone:
+- [ ] Settings → Phone → enable, save: status shows *Online at https://…trycloudflare.com*
+- [ ] Pair a phone: QR scans with the iPhone/Android camera and the phone shows the PC name
+- [ ] Phone on mobile data (Wi-Fi off) still works
+- [ ] Ask "delete …" on the phone: dialog on PC and card on phone; answer on one, the other updates
+- [ ] Screen view is readable; with control on, tap opens a Start menu item, typing works
+- [ ] Remove the phone in Settings: phone disconnects and can't reconnect without a new QR
+- [ ] Restart WinAssist: the address changes; re-scan works
+- [ ] Add to home screen (Android Chrome / iOS Safari) opens full screen
+
 ## On-screen assistant (Sky)
 
 Automated on `windows-latest` (`tools/ui-smoke/overlay.ps1`, part of the UI

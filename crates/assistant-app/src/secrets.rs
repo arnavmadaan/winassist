@@ -32,6 +32,16 @@ pub fn delete(kind: ProviderKind) -> anyhow::Result<()> {
     imp::delete(&target(kind))
 }
 
+/// Other secrets (e.g. the phone pairing key) under an explicit target name.
+#[allow(dead_code)]
+pub fn read_named(target: &str) -> Option<String> {
+    imp::read(target)
+}
+#[allow(dead_code)]
+pub fn write_named(target: &str, secret: &str) -> anyhow::Result<()> {
+    imp::write(target, secret)
+}
+
 /// Show only the last 4 characters.
 pub fn mask(key: &str) -> String {
     let tail: String = key
