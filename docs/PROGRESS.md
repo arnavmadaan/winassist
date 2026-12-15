@@ -24,7 +24,8 @@
 - Windows CI (windows-latest): tests incl. UIA thread hang/panic recovery;
   `screen_probe` reads Notepad's window, selection, outline (27 nodes, ~40 ms)
   and screenshot; Ctrl+Alt+Space opens the overlay over Notepad with the
-  selection (summon ~40 ms after capture).
+  selection; Fix grammar → Replace rewrote Notepad's text, read back with
+  `WM_GETTEXT` (all 6 overlay checks pass).
 
 **Not verified yet**: real apps beyond Notepad, mixed-DPI monitors, live
 vision models; see the manual list in [TESTING-ON-WINDOWS.md](TESTING-ON-WINDOWS.md#on-screen-assistant-sky).

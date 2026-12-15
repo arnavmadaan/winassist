@@ -17,7 +17,7 @@ background research is in [research/sky.md](../research/sky.md).
 | --- | --- |
 | Fix, shorten, rephrase or translate text | Select it, press Ctrl+Alt+Space, click **Fix grammar** / **Shorter** / **Rewrite** / **Formal** / **Casual** / **Translate to …**, then **Replace** |
 | Put the result elsewhere | **Insert below** (keeps your text and adds the result after it) or **Copy** |
-| Undo a replacement | **Undo** (sends Ctrl+Z to the app) |
+| Undo a replacement | **Undo** in the overlay (sends Ctrl+Z to the app), or Ctrl+Z yourself: Replace gives the app focus back, which usually closes the overlay |
 | Ask about the selection | Type a question and press Enter. With text selected and Agent off, WinAssist answers or transforms; it only replaces your text if the model explicitly says so and you press Replace |
 | Have WinAssist do something in the app | Tick **Agent**, type the task ("turn on dark mode", "fill the form with …"), press Enter |
 | Stop it | **Esc** in the overlay, the **Stop** button, or **Ctrl+Alt+Esc** from anywhere |
@@ -29,6 +29,11 @@ The chips at the top show what will be sent with your prompt: the app
 Click × on a chip to leave it out.
 
 ![Fix grammar result](../screenshots/sky/02-fix-grammar.png)
+
+On Windows (CI, Notepad): the overlay with the selection, then Notepad after **Replace**.
+
+![Overlay over Notepad on Windows](../screenshots/sky/windows-fix-grammar.png)
+![Notepad after Replace](../screenshots/sky/windows-replaced.png)
 ![Agent turning on dark mode](../screenshots/sky/04-agent.png)
 ![Approval for a destructive button](../screenshots/sky/05-approval.png)
 
@@ -112,7 +117,7 @@ ScreenBackend (Windows: UI Automation via `uiautomation`, SendInput, PrintWindow
   Replace, an agent toggle, an approval and Esc (screenshots above).
 - Windows CI: `cargo test` (includes UIA-thread hang/panic tests),
   `tools/ui-smoke/overlay.ps1` (UIA probe on Notepad, hotkey → overlay →
-  Fix grammar → Replace → read back → Undo). Screenshots land on the
+  Fix grammar → Replace → read back; Undo is checked when the overlay is still open). Screenshots land on the
   `ui-screenshots` branch.
 - Manual matrix: [TESTING-ON-WINDOWS.md](../TESTING-ON-WINDOWS.md#on-screen-assistant).
 
