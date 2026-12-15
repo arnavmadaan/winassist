@@ -10,8 +10,9 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $results = @()
 $failures = 0
 
+$shell = New-Object -ComObject Shell.Application
 function Shot($name) {
-  Start-Sleep -Seconds 2
+  $shell.MinimizeAll(); Start-Sleep -Seconds 2
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
