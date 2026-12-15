@@ -92,6 +92,8 @@ pub struct ConfigView {
     pub policy: Policy,
     pub allowed_roots: Vec<String>,
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub start_at_login: bool,
     /// Read-only on the phone: these can only be changed on the PC.
     pub remote: RemoteSettings,
     pub tools: Vec<ToolInfo>,
@@ -118,6 +120,9 @@ pub struct ConfigUpdate {
     pub policy: Policy,
     pub allowed_roots: Vec<String>,
     pub close_to_tray: bool,
+    /// Start in the tray at sign-in (Windows). Absent = keep as is.
+    #[serde(default)]
+    pub start_at_login: Option<bool>,
     /// A new API key for `provider.kind` (write-only).
     #[serde(default)]
     pub api_key: Option<String>,
@@ -173,6 +178,11 @@ pub enum PcMsg {
         from: String,
     },
     Thinking,
+    /// Part of a reply being written (not kept in history; `Assistant`
+    /// carries the final text).
+    AssistantDelta {
+        text: String,
+    },
     Assistant {
         text: String,
     },
@@ -251,6 +261,7 @@ impl PcMsg {
     pub fn from_agent(e: &AgentEvent) -> Option<Self> {
         Some(match e {
             AgentEvent::Thinking => Self::Thinking,
+            AgentEvent::AssistantDelta(t) => Self::AssistantDelta { text: t.clone() },
             AgentEvent::AssistantText(t) => Self::Assistant { text: t.clone() },
             AgentEvent::ToolStarted {
                 id,
@@ -284,6 +295,7 @@ impl PcMsg {
         matches!(
             self,
             Self::Thinking
+                | Self::AssistantDelta { .. }
                 | Self::Frame { .. }
                 | Self::ScreenError { .. }
                 | Self::Pong

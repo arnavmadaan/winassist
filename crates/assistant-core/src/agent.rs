@@ -15,6 +15,9 @@ const MAX_TOOL_OUTPUT: usize = 24_000;
 pub enum AgentEvent {
     /// A model request is in flight.
     Thinking,
+    /// Part of the assistant's reply while it is being written. The full
+    /// text follows as `AssistantText`, which replaces the streamed text.
+    AssistantDelta(String),
     AssistantText(String),
     ToolStarted {
         id: String,
@@ -149,7 +152,8 @@ impl Agent {
                 images::prune(history, 1, 1);
             }
             emit(AgentEvent::Thinking);
-            let resp = match self.provider.chat(history, &specs).await {
+            let on_text = |t: &str| emit(AgentEvent::AssistantDelta(t.to_string()));
+            let resp = match self.provider.chat_stream(history, &specs, &on_text).await {
                 Ok(r) => r,
                 Err(e) => {
                     emit(AgentEvent::Error(e.to_string()));

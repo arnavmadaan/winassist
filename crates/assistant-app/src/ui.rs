@@ -63,6 +63,8 @@ pub struct App {
     items: Vec<Item>,
     input: String,
     busy: bool,
+    /// The last assistant item is still being streamed.
+    live: bool,
     tokens: (u64, u64),
     confirms: VecDeque<(ConfirmRequest, u64)>,
     remote: Arc<crate::remote::Remote>,
@@ -143,6 +145,7 @@ impl App {
             items: vec![],
             input: String::new(),
             busy: false,
+            live: false,
             tokens: (0, 0),
             confirms: VecDeque::new(),
             remote,
@@ -235,9 +238,24 @@ impl App {
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
+        // Token usage arrives between the streamed text and the final text.
+        let was_live = self.live;
+        if !matches!(e, AgentEvent::Usage(_)) {
+            self.live = false;
+        }
         match e {
             AgentEvent::Thinking => self.busy = true,
-            AgentEvent::AssistantText(t) => self.items.push(Item::Assistant(t)),
+            AgentEvent::AssistantDelta(t) => {
+                self.live = true;
+                match self.items.last_mut() {
+                    Some(Item::Assistant(s)) if was_live => s.push_str(&t),
+                    _ => self.items.push(Item::Assistant(t)),
+                }
+            }
+            AgentEvent::AssistantText(t) => match self.items.last_mut() {
+                Some(Item::Assistant(s)) if was_live => *s = t,
+                _ => self.items.push(Item::Assistant(t)),
+            },
             AgentEvent::ToolStarted {
                 id,
                 name,
@@ -753,6 +771,9 @@ impl App {
 
             ui.separator();
             ui.checkbox(&mut d.cfg.close_to_tray, "Keep running in the tray when the window is closed");
+            if cfg!(windows) {
+                ui.checkbox(&mut d.cfg.start_at_login, "Start WinAssist when I sign in (quietly, in the tray)");
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Save settings").strong()).clicked() {
@@ -762,6 +783,12 @@ impl App {
             });
         });
         if save {
+            if d.cfg.start_at_login != crate::autostart::is_enabled()
+                && let Err(e) = crate::autostart::set(d.cfg.start_at_login)
+            {
+                d.cfg.start_at_login = crate::autostart::is_enabled();
+                d.status = format!("Could not change start at login: {e}");
+            }
             let cfg = d.cfg.clone();
             match cfg.save() {
                 Ok(()) => d.status = "Settings saved.".into(),

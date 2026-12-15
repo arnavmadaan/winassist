@@ -31,6 +31,20 @@ fs.mkdirSync(out, { recursive: true });
     await page.waitForSelector("#dot.on", { timeout: 20000 });
   });
 
+  await step("reply streams in as it is written", async () => {
+    await page.fill("#input", "Explain streaming");
+    await page.click("#sendBtn");
+    const bubble = page.locator(".msg.assistant").last();
+    await page.waitForFunction(() => { const b = [...document.querySelectorAll(".msg.assistant")].pop(); return b && b.textContent.length > 0; }, null, { timeout: 20000 });
+    const early = (await bubble.textContent()).length;
+    await shot("00-streaming");
+    await page.waitForFunction(() => { const b = [...document.querySelectorAll(".msg.assistant")].pop(); return b && b.textContent.endsWith("is done."); }, null, { timeout: 20000 });
+    const full = (await bubble.textContent()).length;
+    if (!(early < full)) throw new Error(`no streaming seen (${early} then ${full} chars)`);
+    const n = await page.$$eval(".msg.assistant", (b) => b.filter((x) => x.textContent.startsWith("Streaming means")).length);
+    if (n !== 1) throw new Error("reply shown " + n + " times");
+  });
+
   await step("open Settings, This PC tab loads", async () => {
     await page.click("#setBtn");
     await page.waitForSelector("#settings:not(.hidden)");

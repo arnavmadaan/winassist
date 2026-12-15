@@ -1,9 +1,11 @@
 //! WinAssist: a fast, LLM-driven assistant for Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod autostart;
 #[cfg(windows)]
 mod hotkey;
 mod icon;
+mod instance;
 mod notify;
 mod overlay;
 mod remote;
@@ -79,7 +81,23 @@ fn main() -> anyhow::Result<()> {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let cfg = Config::load();
+    let background = std::env::args().any(|a| a == autostart::BACKGROUND_FLAG);
+    let guard = match instance::acquire() {
+        instance::Instance::Primary(g) => Arc::new(g),
+        instance::Instance::AlreadyRunning => {
+            tracing::info!("WinAssist is already running; asked it to show its window");
+            return Ok(());
+        }
+    };
+
+    let mut cfg = Config::load();
+    if cfg!(windows) {
+        // The Run key may have been set or cleared by the installer or by hand.
+        cfg.start_at_login = autostart::is_enabled();
+        if cfg.start_at_login {
+            let _ = autostart::sync(true); // refresh the exe path
+        }
+    }
     tracing::info!(provider = ?cfg.provider.kind, model = %cfg.provider.model, "starting WinAssist");
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -125,6 +143,7 @@ fn main() -> anyhow::Result<()> {
             .with_title("WinAssist")
             .with_inner_size([520.0, 720.0])
             .with_min_inner_size([380.0, 420.0])
+            .with_visible(!background)
             .with_icon(egui::IconData {
                 rgba: icon::rgba(),
                 width: icon::SIZE,
@@ -138,6 +157,8 @@ fn main() -> anyhow::Result<()> {
         "WinAssist",
         options,
         Box::new(move |cc| {
+            let c = cc.egui_ctx.clone();
+            guard.on_show(move || tray_show(&c));
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
             let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone(), remote.hub.clone());
             let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();

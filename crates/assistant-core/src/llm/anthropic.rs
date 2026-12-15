@@ -236,6 +236,50 @@ impl LlmProvider for AnthropicProvider {
         })?;
         parse_response(&v)
     }
+
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on_text: &(dyn for<'a> Fn(&'a str) + Send + Sync),
+    ) -> Result<ChatResponse, LlmError> {
+        let p = || "anthropic".to_string();
+        let mut body = build_body(&self.s, messages, tools);
+        body["stream"] = json!(true);
+        let url = format!("{}/v1/messages", self.s.base_url.trim_end_matches('/'));
+        let mut req = self
+            .http
+            .post(url)
+            .header("x-api-key", &self.s.api_key)
+            .header("anthropic-version", API_VERSION)
+            .json(&body);
+        if supports_fallbacks(&self.s.model) {
+            req = req.header("anthropic-beta", FALLBACK_BETA);
+        }
+        let resp = req.send().await.map_err(|e| LlmError::Http {
+            provider: p(),
+            source: e,
+        })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(LlmError::Api {
+                provider: p(),
+                status: status.as_u16(),
+                body: truncate(&text, 2000),
+            });
+        }
+        let mut asm = super::sse::AnthropicAssembler::default();
+        let plain = super::read_stream("anthropic", resp, |event, data| {
+            if let Some(t) = asm.feed(event, data)? {
+                on_text(&t);
+            }
+            Ok(asm.done)
+        })
+        .await?;
+        let v = plain.unwrap_or_else(|| asm.finish());
+        parse_response(&v)
+    }
 }
 
 #[cfg(test)]

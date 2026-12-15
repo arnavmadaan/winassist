@@ -261,3 +261,35 @@ before reporting *Online*.
 `ERR_NAME_NOT_RESOLVED` when it opened the link immediately. Asking the OS
 resolver too early could also cache a negative answer, hence DoH first.
 
+
+## ADR-033 · Stream, then re-assemble into a normal response (2026-12-17)
+**Choice:** providers request SSE streams; an assembler rebuilds the
+non-streaming JSON shape and hands it to the existing parser. Text deltas go
+to the UI as they arrive.
+**Why:** one parser for both modes keeps tool calls, thinking blocks and usage
+identical whether or not a server streams, and a server that ignores `stream`
+still works. The alternative (a second, incremental parser) would duplicate
+the tricky tool-call logic.
+
+## ADR-034 · Single instance via a named mutex and a "show" event (2026-12-17)
+**Choice:** `Local\WinAssist.SingleInstance` mutex plus an auto-reset event
+the second launch sets to bring the first window forward.
+**Why:** a tray app launched twice (Start menu, login, installer's "Launch")
+must not run two agents, two phone servers or two hotkey hooks. Kernel
+objects need no port or file and vanish when the process dies, so a crash
+never leaves a stale lock.
+
+## ADR-035 · Start at login through the HKCU Run key (2026-12-17)
+**Choice:** a per-user Run value with `--background`; the registry, not
+`config.json`, is the source of truth.
+**Why:** no admin rights, shows up in Task Manager → Startup apps where users
+expect to manage it, and reading it back means a user disabling it there is
+respected. A scheduled task would work too but is harder for users to see.
+
+## ADR-036 · Per-user Inno Setup installer (2026-12-17)
+**Choice:** Inno Setup 6, `PrivilegesRequired=lowest`, installed under
+`%LOCALAPPDATA%\Programs`.
+**Why:** MSIX needs a signing certificate even for sideloading and sandboxes
+registry/file access that the settings tools need; MSI/WiX is heavier for one
+exe. Inno builds in CI in seconds, supports silent install for tests, and
+lets us set the AppUserModelID on the shortcut for proper toast branding.

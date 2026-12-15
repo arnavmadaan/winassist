@@ -126,6 +126,10 @@ pub struct Config {
     /// Hide to tray instead of quitting when the window is closed.
     #[serde(default = "yes")]
     pub close_to_tray: bool,
+    /// Start in the tray when the user signs in. The Windows Run key is the
+    /// source of truth; the app refreshes this from it at startup.
+    #[serde(default)]
+    pub start_at_login: bool,
     #[serde(default)]
     pub overlay: OverlayConfig,
     /// Phone access (week 3).
@@ -191,6 +195,7 @@ impl Default for Config {
             policy: Policy::default(),
             allowed_roots: default_roots(),
             close_to_tray: true,
+            start_at_login: false,
             overlay: OverlayConfig::default(),
             remote: RemoteSettings::default(),
         }

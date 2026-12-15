@@ -227,6 +227,47 @@ impl LlmProvider for OpenAiCompatProvider {
         })?;
         parse_response(&provider, &v)
     }
+
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on_text: &(dyn for<'a> Fn(&'a str) + Send + Sync),
+    ) -> Result<ChatResponse, LlmError> {
+        let provider = self.id().to_string();
+        let mut body = build_body(&self.s, messages, tools);
+        body["stream"] = json!(true);
+        if matches!(self.s.kind, ProviderKind::DeepSeek | ProviderKind::OpenAi) {
+            body["stream_options"] = json!({"include_usage": true});
+        }
+        let mut req = self.http.post(self.endpoint()).json(&body);
+        if !self.s.api_key.is_empty() {
+            req = req.bearer_auth(&self.s.api_key);
+        }
+        let resp = req.send().await.map_err(|e| LlmError::Http {
+            provider: provider.clone(),
+            source: e,
+        })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(LlmError::Api {
+                provider,
+                status: status.as_u16(),
+                body: truncate(&text, 2000),
+            });
+        }
+        let mut asm = super::sse::OpenAiAssembler::default();
+        let plain = super::read_stream(&provider, resp, |_, data| {
+            if let Some(t) = asm.feed(data)? {
+                on_text(&t);
+            }
+            Ok(asm.done)
+        })
+        .await?;
+        let v = plain.unwrap_or_else(|| asm.finish());
+        parse_response(&provider, &v)
+    }
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {

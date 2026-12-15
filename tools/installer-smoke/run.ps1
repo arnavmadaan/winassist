@@ -1,0 +1,72 @@
+# Week 4 installer + single-instance smoke test on windows-latest.
+# Builds nothing: expects target\installer\WinAssist-Setup-*.exe.
+param([string]$Out = "screenshots\installer")
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+New-Item -ItemType Directory -Force $Out | Out-Null
+function Shot($name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+$results = [ordered]@{}
+function Check($name, $ok) { $results[$name] = [bool]$ok; Write-Host ("{0}: {1}" -f $name, [bool]$ok) }
+
+Get-Process winassist -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name WinAssist -ErrorAction SilentlyContinue
+$setup = Get-ChildItem target\installer\WinAssist-Setup-*.exe | Select-Object -First 1
+Check "installer was built" ($null -ne $setup)
+Write-Host "installer: $($setup.Name), $([math]::Round($setup.Length / 1MB, 1)) MB"
+
+# Silent per-user install with "start at login".
+$p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=startatlogin" -PassThru -Wait
+Check "installer exit code 0" ($p.ExitCode -eq 0)
+$dir = Join-Path $env:LOCALAPPDATA "Programs\WinAssist"
+$exe = Join-Path $dir "winassist.exe"
+Check "installed without admin under LocalAppData" (Test-Path $exe)
+Check "uninstaller present" (Test-Path (Join-Path $dir "unins000.exe"))
+$lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\WinAssist.lnk"
+Check "Start menu shortcut" (Test-Path $lnk)
+$run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).WinAssist
+Check "start at login registered (--background)" ($run -like "*\WinAssist\winassist.exe*--background*")
+$uninst = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq "WinAssist" }
+Check "listed in Installed apps" ($null -ne $uninst)
+
+# CI VMs have no GPU: put Mesa next to the installed exe (test only).
+Copy-Item target\release\*.dll $dir -ErrorAction SilentlyContinue
+
+# Start as login would (hidden in the tray), then launch again: the second
+# launch must exit and bring the first one's window up.
+$first = Start-Process $exe -ArgumentList "--background" -PassThru
+Start-Sleep -Seconds 8
+$first.Refresh()
+Check "background start: running, no visible window" ((-not $first.HasExited) -and $first.MainWindowHandle -eq 0)
+$second = Start-Process $exe -PassThru
+$exited = $second.WaitForExit(15000)
+Check "second launch exits (single instance)" $exited
+Start-Sleep -Seconds 3
+$first.Refresh()
+Check "first instance shows its window when launched again" ($first.MainWindowHandle -ne 0)
+Check "only one WinAssist running" (@(Get-Process winassist -ErrorAction SilentlyContinue).Count -eq 1)
+Shot "01-after-second-launch"
+
+# Uninstall: app stopped, files, shortcut and Run value removed.
+$u = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru -Wait
+Start-Sleep -Seconds 3
+Check "uninstaller exit code 0" ($u.ExitCode -eq 0)
+Check "app stopped by uninstall" (@(Get-Process winassist -ErrorAction SilentlyContinue).Count -eq 0)
+Check "exe removed" (-not (Test-Path $exe))
+Check "Start menu shortcut removed" (-not (Test-Path $lnk))
+$run2 = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).WinAssist
+Check "start at login removed" ($null -eq $run2)
+
+$results.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set-Content (Join-Path $Out "results.md")
+if ($env:GITHUB_STEP_SUMMARY) {
+  "`n### Installer and single instance`n`n| check | pass |`n|---|---|" | Add-Content $env:GITHUB_STEP_SUMMARY
+  Get-Content (Join-Path $Out "results.md") | Add-Content $env:GITHUB_STEP_SUMMARY
+}
+$failed = @($results.GetEnumerator() | Where-Object { -not $_.Value }).Count
+if ($failed -gt 0) { Write-Host "$failed installer checks failed"; exit 1 }

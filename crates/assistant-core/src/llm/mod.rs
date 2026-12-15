@@ -4,6 +4,7 @@ mod anthropic;
 pub mod images;
 pub mod mock;
 mod openai_compat;
+pub mod sse;
 
 pub use anthropic::AnthropicProvider;
 pub use openai_compat::OpenAiCompatProvider;
@@ -200,6 +201,60 @@ pub trait LlmProvider: Send + Sync {
         messages: &[Message],
         tools: &[ToolSpec],
     ) -> Result<ChatResponse, LlmError>;
+
+    /// Like `chat`, but reports visible text as it is generated. Providers
+    /// without streaming just call `chat` (no deltas).
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on_text: &(dyn for<'a> Fn(&'a str) + Send + Sync),
+    ) -> Result<ChatResponse, LlmError> {
+        let _ = on_text;
+        self.chat(messages, tools).await
+    }
+}
+
+/// Read an SSE response, feeding each event to `feed`. If the server ignored
+/// `stream: true` and sent plain JSON, returns that JSON instead.
+pub(crate) async fn read_stream(
+    provider: &str,
+    mut resp: reqwest::Response,
+    mut feed: impl FnMut(Option<&str>, &str) -> Result<bool, String>,
+) -> Result<Option<serde_json::Value>, LlmError> {
+    let http = |e| LlmError::Http {
+        provider: provider.into(),
+        source: e,
+    };
+    let bad = |d: String| LlmError::BadResponse {
+        provider: provider.into(),
+        detail: d,
+    };
+    let is_sse = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if !is_sse {
+        let text = resp.text().await.map_err(http)?;
+        return serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| bad(e.to_string()));
+    }
+    let mut parser = sse::SseParser::default();
+    let mut done = false;
+    while let Some(chunk) = resp.chunk().await.map_err(http)? {
+        for (event, data) in parser.push(&chunk) {
+            done |= feed(event.as_deref(), &data).map_err(&bad)?;
+        }
+        if done {
+            break;
+        }
+    }
+    if !done && let Some((event, data)) = parser.finish() {
+        feed(event.as_deref(), &data).map_err(&bad)?;
+    }
+    Ok(None)
 }
 
 /// Which backend a profile talks to.

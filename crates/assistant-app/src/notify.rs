@@ -14,15 +14,30 @@ pub fn alarm(a: &Alarm) {
 #[cfg(windows)]
 mod imp {
     use tauri_winrt_notification::{Duration, LoopableSound, Sound, Toast};
+    /// Must match `AppUserModelID` in installer/winassist.iss.
+    const INSTALLED_APP_ID: &str = "WinAssist.WinAssist";
+
+    fn app_id() -> &'static str {
+        let installed = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("unins000.exe")))
+            .is_some_and(|u| u.exists());
+        if installed {
+            INSTALLED_APP_ID
+        } else {
+            Toast::POWERSHELL_APP_ID
+        }
+    }
+
     pub fn show(title: &str, body: &str, loud: bool) {
-        // Until WinAssist ships an installer that registers its own AppUserModelID,
-        // toasts are attributed to PowerShell (documented limitation).
+        // Installed copies have a Start menu shortcut carrying WinAssist's own
+        // AppUserModelID; portable copies fall back to PowerShell's.
         let sound = if loud {
             Some(Sound::Loop(LoopableSound::Alarm))
         } else {
             Some(Sound::Default)
         };
-        let r = Toast::new(Toast::POWERSHELL_APP_ID)
+        let r = Toast::new(app_id())
             .title(title)
             .text1(body)
             .sound(sound)

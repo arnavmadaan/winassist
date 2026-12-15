@@ -316,6 +316,10 @@ pub async fn bridge(
                     .map(|t| t.name.clone())
                     .collect();
                 let result = config.apply_to(&current, &known).and_then(|new| {
+                    if new.start_at_login != current.start_at_login {
+                        crate::autostart::set(new.start_at_login)
+                            .map_err(|e| format!("Could not change start at login: {e}"))?;
+                    }
                     if let Some(k) = &config.api_key {
                         crate::secrets::set(new.provider.kind, k.trim())
                             .map_err(|e| format!("Could not save the key: {e}"))?;

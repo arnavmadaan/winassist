@@ -69,6 +69,8 @@ pub struct Overlay {
     agent: bool,
     items: Vec<OItem>,
     busy: bool,
+    /// The last assistant item is still being streamed.
+    live: bool,
     result: Option<QuickRes>,
     replaced: bool,
     pub confirms: VecDeque<(ConfirmRequest, oneshot::Sender<bool>)>,
@@ -100,6 +102,7 @@ impl Overlay {
             agent: false,
             items: vec![],
             busy: false,
+            live: false,
             result: None,
             replaced: false,
             confirms: VecDeque::new(),
@@ -295,9 +298,24 @@ impl Overlay {
         if !self.turn_open {
             return;
         }
+        // Token usage arrives between the streamed text and the final text.
+        let was_live = self.live;
+        if !matches!(e, AgentEvent::Usage(_)) {
+            self.live = false;
+        }
         match e {
             AgentEvent::Thinking => self.busy = true,
-            AgentEvent::AssistantText(t) => self.items.push(OItem::Assistant(t)),
+            AgentEvent::AssistantDelta(t) => {
+                self.live = true;
+                match self.items.last_mut() {
+                    Some(OItem::Assistant(s)) if was_live => s.push_str(&t),
+                    _ => self.items.push(OItem::Assistant(t)),
+                }
+            }
+            AgentEvent::AssistantText(t) => match self.items.last_mut() {
+                Some(OItem::Assistant(s)) if was_live => *s = t,
+                _ => self.items.push(OItem::Assistant(t)),
+            },
             AgentEvent::ToolStarted {
                 id, summary, risk, ..
             } => self.items.push(OItem::Tool {
