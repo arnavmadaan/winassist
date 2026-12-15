@@ -1,0 +1,23 @@
+//! # assistant-core
+//!
+//! The platform-independent heart of WinAssist:
+//!
+//! * [`llm`]: a provider-neutral chat + tool-calling interface with DeepSeek,
+//!   OpenAI (both via the OpenAI-compatible wire format) and Anthropic Claude.
+//! * [`tools`]: the typed tool registry the model calls through function calling.
+//! * [`policy`]: risk levels and the confirmation policy for risky actions.
+//! * [`agent`]: the agent loop that ties the model, tools and the user together.
+//! * [`config`]: user settings persisted as JSON.
+//!
+//! Nothing in this crate touches Windows APIs, so all of it is unit-tested on
+//! any OS. Windows-specific tool implementations live in `assistant-tools`.
+
+pub mod agent;
+pub mod config;
+pub mod llm;
+pub mod policy;
+pub mod tools;
+
+pub use agent::{Agent, AgentEvent, Confirmer};
+pub use policy::{Policy, Risk};
+pub use tools::{Tool, ToolContext, ToolRegistry, TypedTool};

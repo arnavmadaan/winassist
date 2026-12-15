@@ -1,0 +1,107 @@
+//! WinAssist: a fast, LLM-driven assistant for Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod icon;
+mod notify;
+mod secrets;
+#[cfg(windows)]
+mod tray;
+mod ui;
+mod worker;
+
+use assistant_core::config::{Config, app_dir};
+use assistant_tools::alarms::AlarmStore;
+use eframe::egui;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// Bring the window to the front (also from the tray).
+pub fn tray_show(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.request_repaint();
+}
+
+fn init_logging(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("winassist.log"));
+    let filter = tracing_subscriber::EnvFilter::try_from_env("WINASSIST_LOG")
+        .unwrap_or_else(|_| "info".into());
+    match file {
+        Ok(f) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .init(),
+        Err(_) => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let data_dir = app_dir();
+    init_logging(&data_dir);
+    // reqwest is built without a bundled crypto backend. We use ring because it
+    // cross-compiles cleanly; see docs/DECISIONS.md (ADR-007) for the PQ trade-off.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let cfg = Config::load();
+    tracing::info!(provider = ?cfg.provider.kind, model = %cfg.provider.model, "starting WinAssist");
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let alarms = AlarmStore::open(data_dir.join("alarms.json"));
+    let registry = Arc::new(assistant_tools::default_registry(alarms.clone()));
+    let quitting = Arc::new(AtomicBool::new(false));
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("WinAssist")
+            .with_inner_size([520.0, 720.0])
+            .with_min_inner_size([380.0, 420.0])
+            .with_icon(egui::IconData {
+                rgba: icon::rgba(),
+                width: icon::SIZE,
+                height: icon::SIZE,
+            }),
+        ..Default::default()
+    };
+
+    let handle = rt.handle().clone();
+    eframe::run_native(
+        "WinAssist",
+        options,
+        Box::new(move |cc| {
+            let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+            let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone());
+            let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+
+            let s = sink.clone();
+            handle.spawn(
+                alarms
+                    .clone()
+                    .run(move |a| s.send(worker::UiEvent::AlarmFired(a))),
+            );
+            handle.spawn(worker::run(
+                cfg.clone(),
+                registry.clone(),
+                data_dir.clone(),
+                sink,
+                cmd_rx,
+            ));
+
+            Ok(Box::new(ui::App::new(
+                cc, cfg, cmd_tx, ui_rx, alarms, registry, quitting,
+            )))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("UI error: {e}"))?;
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    Ok(())
+}

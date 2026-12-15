@@ -1,0 +1,102 @@
+# Architecture
+
+WinAssist is a Cargo workspace with three crates. The split keeps everything
+that can be tested anywhere (LLM wire formats, agent loop, policy, path
+sandbox) away from code that only runs on Windows.
+
+```
+assistant-app  ──depends on──▶  assistant-tools  ──depends on──▶  assistant-core
+(Windows UI, tray,              (files, processes, alarms,        (LLM providers, tool registry,
+ secrets, toasts)                Task Scheduler, system)           policy, agent loop, config)
+```
+
+## assistant-core
+
+| Module | Responsibility |
+|---|---|
+| `llm` | Provider-neutral `Message`/`ToolCall`/`ToolSpec` types and the `LlmProvider` trait. `OpenAiCompatProvider` serves DeepSeek, OpenAI and custom endpoints; `AnthropicProvider` speaks the Claude Messages API. `MockProvider` scripts responses for tests. |
+| `tools` | `TypedTool` (what tool authors implement), the object-safe `Tool` trait, and `ToolRegistry`. `tools::paths` resolves folder aliases and enforces the folder sandbox. |
+| `policy` | `Risk` (`Safe < Normal < Dangerous`) and `ConfirmMode`. Decides whether a call needs approval. |
+| `agent` | The loop: model → tool calls → assess → (approve) → run → results → model. Emits `AgentEvent`s; asks a `Confirmer`. |
+| `config` | `Config` persisted to `%APPDATA%\WinAssist\config.json` (no secrets). |
+
+### Provider-specific state ("replay")
+
+Some providers require their own output to be sent back verbatim:
+
+* **DeepSeek thinking mode + tools**: `reasoning_content` must be passed back
+  on later requests or the API returns HTTP 400.
+* **Claude**: `thinking` blocks must be passed back unchanged.
+
+Each assistant `Message` can carry a `Replay { provider, data }`. A provider only
+replays data it produced itself, so switching provider mid-conversation is safe.
+
+### The agent loop
+
+```
+user text ─▶ history += user("[Local time: …]\n" + text)
+loop (max 16 steps):
+    response = provider.chat(history, enabled tool specs)
+    history += response.message
+    if no tool calls: done
+    for each call:
+        tool = registry[name]           (unknown/disabled → error result)
+        a = tool.assess(args)           (validation + risk + one-line summary; no side effects)
+        if policy.needs_confirmation(a.risk) and !confirmer.confirm(a): result = "denied"
+        else result = tool.invoke(args) (clipped to 24 KB)
+        history += tool_result(call.id, result)
+```
+
+* The current time goes into each user message, not the system prompt, so the
+  system prompt stays byte-identical and providers can cache it.
+* `repair_history` adds "cancelled" results for calls left dangling when the
+  user presses Stop, because every provider rejects unanswered tool calls.
+* Tool errors go back to the model as `{"error": …}` so it can recover.
+
+## assistant-tools
+
+Each module exposes `register(&mut ToolRegistry)`. `default_registry()` wires
+all week-1 tools. Windows-only code is behind `#[cfg(windows)]` with a portable
+fallback (or a clear "unsupported" error) so the crate builds and tests on Linux.
+
+| Module | Windows mechanism |
+|---|---|
+| `files` | `std::fs`, `walkdir`, `globset`; delete via the `trash` crate (Windows shell file operation → Recycle Bin) |
+| `processes` | `sysinfo` (Toolhelp/NtQuery), `ShellExecuteExW` for opening, `TerminateProcess` via `sysinfo::Process::kill` |
+| `alarms` | JSON store + in-process scheduler on tokio |
+| `scheduler` | `schtasks.exe /Create /XML` with generated Task Scheduler 1.2 XML (UTF-16) |
+| `system` | `sysinfo`, `dirs` (Known Folders) |
+
+## assistant-app
+
+```
+main thread (winit/egui)                 tokio runtime (2 workers)
+┌────────────────────────────┐   Command  ┌──────────────────────────────┐
+│ ui::App                    │──────────▶ │ worker::run                  │
+│  transcript, composer      │  (mpsc)    │  owns history, builds Agent  │
+│  confirm modal, alarm modal│            │  spawns one turn at a time   │
+│  settings window           │ ◀────────  │                              │
+│ tray (tray-icon)           │  UiEvent   │ AlarmStore::run (scheduler)  │
+└────────────────────────────┘ (std mpsc + └──────────────────────────────┘
+                                request_repaint)
+```
+
+* `UiEvent::Confirm` carries a `oneshot::Sender<bool>`; the agent awaits it.
+  The window is brought to the front, even from the tray.
+* eframe 0.38 calls `App::logic` while the window is hidden, so alarms and
+  approval requests are processed while WinAssist sits in the tray.
+* Closing the window hides it to the tray (configurable); **Quit** in the tray
+  menu exits.
+* `secrets` stores API keys in Windows Credential Manager (`CredWriteW`).
+* `notify` shows toasts via WinRT (`tauri-winrt-notification`).
+
+## Where future weeks plug in
+
+* **Week 2 settings tools** become new modules in `assistant-tools` (same
+  `TypedTool` pattern, mostly registry + `SystemParametersInfoW` + WinRT
+  `Windows.Devices.Radios`/`WiFi`).
+* **Week 3 remote access**: a `RemoteConfirmer` and a second front end that
+  sends `Command`s and receives `UiEvent`s over an encrypted relay; the agent
+  and tools don't change.
+* **Week 4 screen control** and the Sky-style overlay add UI Automation and
+  screenshot tools; see [research/sky.md](research/sky.md).

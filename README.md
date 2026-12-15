@@ -1,0 +1,79 @@
+# WinAssist
+
+**A fast, LLM-driven assistant for Windows, written in Rust.** Ask in plain
+language and WinAssist acts through native Windows APIs: it saves, finds and
+organises files, opens and ends apps, sets alarms and reminders, and creates
+Task Scheduler jobs. Risky actions always ask you first.
+
+Bring your own key: DeepSeek (default, fast and cheap), OpenAI, Anthropic
+Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
+
+| Chat | Approval for risky actions | Settings / BYOK |
+|---|---|---|
+| ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
+
+> Status: **week 1 of 4** (core assistant). Screenshots are from the Linux dev
+> build driven by a mock model; see [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## What it can do (week 1)
+
+| Area | Tools the model can call |
+|---|---|
+| Files | list, read, write/append, create folder, move/rename/copy, delete (to Recycle Bin), recursive search by name/content/date |
+| Apps & processes | list processes (CPU/RAM), open apps/files/URLs, end processes |
+| Alarms & reminders | set (once/daily/weekdays/weekly), list, cancel, snooze; toast + in-app pop-up |
+| Task Scheduler | create (once/daily/weekly/at logon), list, delete, run now — sandboxed to a `\WinAssist\` folder |
+| System | OS, uptime, memory, standard folders |
+
+Coming next: Windows settings (wallpaper, dark mode, taskbar, Wi-Fi, Bluetooth),
+remote control from your phone over the internet with QR pairing and screen
+streaming, and a screen-aware "Sky-style" overlay. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Quick start
+
+```powershell
+# Windows, with Rust installed (https://rustup.rs)
+git clone <repo> winassist; cd winassist
+cargo run --release -p assistant-app
+```
+
+On first launch Settings opens: paste a DeepSeek key (stored in Windows
+Credential Manager, never on disk in plain text) and start chatting. Full
+instructions, cross-compiling from Linux, and the headless CLI are in
+[docs/SETUP.md](docs/SETUP.md).
+
+## Design in one picture
+
+```
+ egui chat window + tray ──commands──▶ worker (tokio) ──▶ Agent loop ──▶ LLM provider (DeepSeek/OpenAI/Claude)
+        ▲     │ approve/deny                                 │
+        └─────┴──────────── events ◀─────────────────────────┤ tool calls
+                                                              ▼
+                                   Typed tool registry ─▶ policy (risk + approval) ─▶ Windows APIs
+```
+
+* **Typed tools**: each tool's argument struct derives `serde` + `schemars`, so
+  the JSON Schema the model sees and the validation of what it sends back come
+  from one Rust type.
+* **Every call is assessed before it runs**: `Safe` / `Normal` / `Dangerous`.
+  Dangerous calls (delete, overwrite, kill, run with arguments, scheduled tasks)
+  need your click.
+* **Sandboxed**: file tools only touch folders you allow; scheduled-task tools
+  only touch their own folder; system processes can't be killed.
+
+Read more: [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) ·
+[Security](docs/SECURITY.md) · [Features](docs/features/) · [Research](docs/research/)
+
+## Repository layout
+
+```
+crates/
+  assistant-core/    provider-neutral LLM layer, tool registry, policy, agent loop, config (no OS code)
+  assistant-tools/   tools: files, processes, alarms, Task Scheduler, system info (+ examples/cli.rs)
+  assistant-app/     the Windows app: egui window, tray, Credential Manager, toasts
+docs/                architecture, decisions, setup, security, per-feature docs, progress log
+```
+
+## License
+
+MIT

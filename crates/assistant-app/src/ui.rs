@@ -1,0 +1,622 @@
+//! The chat window, settings panel, confirmation dialog and alarm pop-ups.
+
+use crate::secrets;
+use crate::worker::{Command, UiEvent};
+use assistant_core::agent::ConfirmRequest;
+use assistant_core::config::{Config, ProviderProfile};
+use assistant_core::llm::{ProviderKind, Reasoning};
+use assistant_core::policy::{ConfirmMode, Risk};
+use assistant_core::{AgentEvent, ToolRegistry};
+use assistant_tools::alarms::{Alarm, AlarmStore};
+use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, ViewportCommand};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{mpsc, oneshot};
+
+enum ToolStatus {
+    Running,
+    Ok(String),
+    Failed(String),
+    Denied,
+}
+
+enum Item {
+    User(String),
+    Assistant(String),
+    Tool {
+        id: String,
+        name: String,
+        summary: String,
+        risk: Risk,
+        args: String,
+        status: ToolStatus,
+    },
+    Error(String),
+    Notice(String),
+}
+
+struct SettingsDraft {
+    cfg: Config,
+    key_input: String,
+    new_root: String,
+    status: String,
+}
+
+pub struct App {
+    cfg: Config,
+    cmd: mpsc::UnboundedSender<Command>,
+    events: std::sync::mpsc::Receiver<UiEvent>,
+    items: Vec<Item>,
+    input: String,
+    busy: bool,
+    tokens: (u64, u64),
+    confirms: VecDeque<(ConfirmRequest, oneshot::Sender<bool>)>,
+    fired: VecDeque<Alarm>,
+    alarms: Arc<AlarmStore>,
+    registry: Arc<ToolRegistry>,
+    settings: Option<SettingsDraft>,
+    quitting: Arc<AtomicBool>,
+    #[cfg(windows)]
+    _tray: Option<tray_icon::TrayIcon>,
+}
+
+impl App {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        cfg: Config,
+        cmd: mpsc::UnboundedSender<Command>,
+        events: std::sync::mpsc::Receiver<UiEvent>,
+        alarms: Arc<AlarmStore>,
+        registry: Arc<ToolRegistry>,
+        quitting: Arc<AtomicBool>,
+    ) -> Self {
+        let mut style = (*cc.egui_ctx.global_style()).clone();
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        cc.egui_ctx.set_global_style(style);
+
+        #[cfg(windows)]
+        let tray = match crate::tray::create(cc.egui_ctx.clone(), quitting.clone()) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                tracing::error!("tray icon: {e}");
+                None
+            }
+        };
+
+        let has_key =
+            secrets::get(cfg.provider.kind).is_some() || cfg.provider.kind == ProviderKind::Custom;
+        let mut app = Self {
+            cfg,
+            cmd,
+            events,
+            items: vec![],
+            input: String::new(),
+            busy: false,
+            tokens: (0, 0),
+            confirms: VecDeque::new(),
+            fired: VecDeque::new(),
+            alarms,
+            registry,
+            settings: None,
+            quitting,
+            #[cfg(windows)]
+            _tray: tray,
+        };
+        if has_key {
+            app.items.push(Item::Notice(format!(
+                "Hi! I can manage files, apps, alarms and scheduled tasks. Using {} · {}.",
+                app.cfg.provider.kind.label(),
+                app.cfg.provider.model
+            )));
+        } else {
+            app.items.push(Item::Notice(
+                "Welcome to WinAssist! Add an API key to get started (DeepSeek is the default)."
+                    .into(),
+            ));
+            app.open_settings();
+        }
+        app
+    }
+
+    fn open_settings(&mut self) {
+        self.settings = Some(SettingsDraft {
+            cfg: self.cfg.clone(),
+            key_input: String::new(),
+            new_root: String::new(),
+            status: String::new(),
+        });
+    }
+
+    fn drain_events(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.events.try_recv() {
+            match ev {
+                UiEvent::Agent(e) => self.on_agent(e),
+                UiEvent::Confirm(req, tx) => {
+                    self.confirms.push_back((req, tx));
+                    crate::tray_show(ctx);
+                }
+                UiEvent::AlarmFired(a) => {
+                    crate::notify::alarm(&a);
+                    self.fired.push_back(a);
+                    crate::tray_show(ctx);
+                }
+            }
+        }
+    }
+
+    fn on_agent(&mut self, e: AgentEvent) {
+        match e {
+            AgentEvent::Thinking => self.busy = true,
+            AgentEvent::AssistantText(t) => self.items.push(Item::Assistant(t)),
+            AgentEvent::ToolStarted {
+                id,
+                name,
+                summary,
+                risk,
+                args,
+            } => self.items.push(Item::Tool {
+                id,
+                name,
+                summary,
+                risk,
+                args: serde_json::to_string_pretty(&args).unwrap_or_default(),
+                status: ToolStatus::Running,
+            }),
+            AgentEvent::ToolFinished { id, ok, output } => self.set_tool(
+                &id,
+                if ok {
+                    ToolStatus::Ok(output)
+                } else {
+                    ToolStatus::Failed(output)
+                },
+            ),
+            AgentEvent::ToolDenied { id } => self.set_tool(&id, ToolStatus::Denied),
+            AgentEvent::Usage(u) => {
+                self.tokens.0 += u.input_tokens;
+                self.tokens.1 += u.output_tokens;
+            }
+            AgentEvent::Error(m) => self.items.push(Item::Error(m)),
+            AgentEvent::TurnDone => {
+                self.busy = false;
+                for it in &mut self.items {
+                    if let Item::Tool {
+                        status: s @ ToolStatus::Running,
+                        ..
+                    } = it
+                    {
+                        *s = ToolStatus::Failed("cancelled".into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_tool(&mut self, tool_id: &str, st: ToolStatus) {
+        if let Some(Item::Tool { status, .. }) = self
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| matches!(i, Item::Tool { id, .. } if id == tool_id))
+        {
+            *status = st;
+        }
+    }
+
+    fn send(&mut self) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() || self.busy {
+            return;
+        }
+        self.items.push(Item::User(text.clone()));
+        self.input.clear();
+        self.busy = true;
+        let _ = self.cmd.send(Command::Send(text));
+    }
+
+    // ------------------------------------------------------------ views
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("WinAssist");
+            ui.label(
+                RichText::new(format!(
+                    "{} · {}",
+                    self.cfg.provider.kind.label(),
+                    self.cfg.provider.model
+                ))
+                .weak(),
+            )
+            .on_hover_text(format!(
+                "Tokens this session: {} in / {} out",
+                self.tokens.0, self.tokens.1
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Settings").clicked() {
+                    self.open_settings();
+                }
+                if ui.button("New chat").clicked() {
+                    let _ = self.cmd.send(Command::NewChat);
+                    self.items.clear();
+                    self.busy = false;
+                }
+                let upcoming = self.alarms.list();
+                if !upcoming.is_empty() {
+                    ui.menu_button(format!("Alarms ({})", upcoming.len()), |ui| {
+                        for a in upcoming {
+                            ui.horizontal(|ui| {
+                                ui.label(format!(
+                                    "{}  {}  ({:?})",
+                                    a.next.format("%a %d %b %H:%M"),
+                                    a.label,
+                                    a.repeat
+                                ));
+                                if ui.small_button("Cancel").clicked() {
+                                    self.alarms.cancel(&a.id);
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    fn transcript(&mut self, ui: &mut egui::Ui) {
+        ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for it in &self.items {
+                    match it {
+                        Item::User(t) => {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(37, 99, 235))
+                                    .corner_radius(10.0)
+                                    .inner_margin(8.0)
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width() * 0.8);
+                                        ui.label(RichText::new(t).color(Color32::WHITE));
+                                    });
+                            });
+                        }
+                        Item::Assistant(t) => {
+                            egui::Frame::new()
+                                .fill(ui.visuals().faint_bg_color)
+                                .corner_radius(10.0)
+                                .inner_margin(8.0)
+                                .show(ui, |ui| {
+                                    ui.set_max_width(ui.available_width() * 0.9);
+                                    ui.label(t);
+                                });
+                        }
+                        Item::Tool {
+                            name,
+                            summary,
+                            risk,
+                            args,
+                            status,
+                            ..
+                        } => {
+                            let (icon, color) = match status {
+                                ToolStatus::Running => ("…", Color32::GRAY),
+                                ToolStatus::Ok(_) => ("OK", Color32::from_rgb(22, 163, 74)),
+                                ToolStatus::Failed(_) => ("Failed", Color32::from_rgb(220, 38, 38)),
+                                ToolStatus::Denied => ("Denied", Color32::from_rgb(217, 119, 6)),
+                            };
+                            let risk_tag = match risk {
+                                Risk::Safe => "",
+                                Risk::Normal => " · change",
+                                Risk::Dangerous => " · risky",
+                            };
+                            egui::CollapsingHeader::new(
+                                RichText::new(format!("[{icon}] {summary}")).color(color),
+                            )
+                            .id_salt(ui.next_auto_id())
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(format!("{name}{risk_tag}")).small().weak());
+                                ui.label(RichText::new(args).monospace().small());
+                                match status {
+                                    ToolStatus::Ok(o) | ToolStatus::Failed(o) => {
+                                        let shown: String = o.chars().take(3000).collect();
+                                        ui.label(RichText::new(shown).monospace().small());
+                                    }
+                                    ToolStatus::Denied => {
+                                        ui.label("You denied this action.");
+                                    }
+                                    ToolStatus::Running => {}
+                                }
+                            });
+                        }
+                        Item::Error(e) => {
+                            ui.colored_label(Color32::from_rgb(220, 38, 38), format!("Error: {e}"));
+                        }
+                        Item::Notice(n) => {
+                            ui.label(RichText::new(n).italics().weak());
+                        }
+                    }
+                }
+                if self.busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Working…").weak());
+                    });
+                }
+            });
+    }
+
+    fn composer(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - 80.0;
+            let edit = ui.add_sized(
+                [w, 36.0],
+                TextEdit::multiline(&mut self.input)
+                    .hint_text("Ask WinAssist… (Enter to send, Shift+Enter for a new line)")
+                    .desired_rows(1),
+            );
+            let enter = edit.has_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+            if enter {
+                // Remove the newline the key press inserted.
+                while self.input.ends_with('\n') {
+                    self.input.pop();
+                }
+            }
+            if self.busy {
+                if ui
+                    .add_sized([70.0, 36.0], egui::Button::new("Stop"))
+                    .clicked()
+                {
+                    let _ = self.cmd.send(Command::Stop);
+                }
+            } else if ui
+                .add_sized([70.0, 36.0], egui::Button::new("Send"))
+                .clicked()
+                || enter
+            {
+                self.send();
+                edit.request_focus();
+            }
+        });
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some((req, _)) = self.confirms.front() else {
+            return;
+        };
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique("winassist-confirm")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading(if req.risk == Risk::Dangerous {
+                "Approve this risky action?"
+            } else {
+                "Approve this action?"
+            });
+            ui.label(RichText::new(&req.summary).strong());
+            egui::CollapsingHeader::new("Details").show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("tool: {}", req.tool))
+                        .monospace()
+                        .small(),
+                );
+                ui.label(
+                    RichText::new(serde_json::to_string_pretty(&req.args).unwrap_or_default())
+                        .monospace()
+                        .small(),
+                );
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Allow").strong()).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button("Deny").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    decision = Some(false);
+                }
+            });
+        });
+        if let Some(d) = decision
+            && let Some((_, tx)) = self.confirms.pop_front()
+        {
+            let _ = tx.send(d);
+        }
+    }
+
+    fn alarm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.fired.front().cloned() else {
+            return;
+        };
+        let mut done = false;
+        egui::Modal::new(egui::Id::unique("winassist-alarm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading(if a.missed { "Missed alarm" } else { "Alarm" });
+            ui.label(RichText::new(&a.label).size(20.0));
+            ui.label(RichText::new(a.next.format("%a %d %b %H:%M").to_string()).weak());
+            ui.horizontal(|ui| {
+                if ui.button("Dismiss").clicked() {
+                    done = true;
+                }
+                if ui.button("Snooze 10 min").clicked() {
+                    self.alarms.snooze(&a, 10);
+                    done = true;
+                }
+            });
+        });
+        if done {
+            self.fired.pop_front();
+        }
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.settings.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let mut save = false;
+        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(true).default_width(440.0).max_width(ctx.content_rect().width() - 24.0).constrain(true).show(ctx, |ui| {
+            ui.heading("Model provider");
+            let before = d.cfg.provider.kind;
+            egui::ComboBox::from_label("Provider").selected_text(d.cfg.provider.kind.label()).show_ui(ui, |ui| {
+                for k in ProviderKind::ALL {
+                    ui.selectable_value(&mut d.cfg.provider.kind, k, k.label());
+                }
+            });
+            if d.cfg.provider.kind != before {
+                let r = d.cfg.provider.reasoning;
+                d.cfg.provider = ProviderProfile { reasoning: r, ..ProviderProfile::defaults(d.cfg.provider.kind) };
+                d.key_input.clear();
+            }
+            let kind = d.cfg.provider.kind;
+            ui.horizontal(|ui| {
+                ui.label("Model");
+                ui.text_edit_singleline(&mut d.cfg.provider.model);
+            });
+            ui.horizontal_wrapped(|ui| {
+                for m in kind.suggested_models() {
+                    if ui.small_button(*m).clicked() {
+                        d.cfg.provider.model = m.to_string();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Base URL");
+                ui.text_edit_singleline(&mut d.cfg.provider.base_url);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Reasoning");
+                ui.selectable_value(&mut d.cfg.provider.reasoning, Reasoning::Off, "Off (fastest)");
+                ui.selectable_value(&mut d.cfg.provider.reasoning, Reasoning::Low, "Low");
+                ui.selectable_value(&mut d.cfg.provider.reasoning, Reasoning::High, "High");
+            });
+
+            ui.separator();
+            ui.heading("API key");
+            let stored = secrets::get(kind);
+            ui.label(match &stored {
+                Some(k) => format!("Saved in Windows Credential Manager: {}", secrets::mask(k)),
+                None => "No key saved for this provider.".into(),
+            });
+            ui.horizontal(|ui| {
+                ui.add(TextEdit::singleline(&mut d.key_input).password(true).hint_text("Paste a new key").desired_width(280.0));
+                if ui.button("Save key").clicked() && !d.key_input.trim().is_empty() {
+                    d.status = match secrets::set(kind, &d.key_input) {
+                        Ok(()) => "Key saved.".into(),
+                        Err(e) => format!("Could not save key: {e}"),
+                    };
+                    d.key_input.clear();
+                }
+                if stored.is_some() && ui.button("Remove").clicked() {
+                    d.status = match secrets::delete(kind) {
+                        Ok(()) => "Key removed.".into(),
+                        Err(e) => format!("{e}"),
+                    };
+                }
+            });
+            if kind == ProviderKind::DeepSeek {
+                ui.hyperlink_to("Get a DeepSeek API key", "https://platform.deepseek.com/api_keys");
+            }
+
+            ui.separator();
+            ui.heading("Safety");
+            ui.radio_value(&mut d.cfg.policy.confirm, ConfirmMode::DangerousOnly, "Ask before risky actions (delete, overwrite, end process, run scripts, scheduled tasks)");
+            ui.radio_value(&mut d.cfg.policy.confirm, ConfirmMode::AllChanges, "Ask before every change");
+            egui::CollapsingHeader::new("Enabled tools").show(ui, |ui| {
+                for name in self.registry.names() {
+                    let mut on = d.cfg.policy.is_enabled(name);
+                    if ui.checkbox(&mut on, name).changed() {
+                        d.cfg.policy.disabled_tools.retain(|t| t != name);
+                        if !on {
+                            d.cfg.policy.disabled_tools.push(name.to_string());
+                        }
+                    }
+                }
+            });
+
+            ui.separator();
+            ui.heading("Allowed folders");
+            ui.label(RichText::new("File tools can only read and change things inside these folders.").weak());
+            let mut remove = None;
+            for (i, r) in d.cfg.allowed_roots.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.monospace(r.display().to_string());
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                d.cfg.allowed_roots.remove(i);
+            }
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut d.new_root);
+                if ui.button("Add folder").clicked() {
+                    let p = PathBuf::from(d.new_root.trim());
+                    if p.is_dir() {
+                        d.cfg.allowed_roots.push(p);
+                        d.new_root.clear();
+                    } else {
+                        d.status = "That folder does not exist.".into();
+                    }
+                }
+            });
+
+            ui.separator();
+            ui.checkbox(&mut d.cfg.close_to_tray, "Keep running in the tray when the window is closed");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Save settings").strong()).clicked() {
+                    save = true;
+                }
+                ui.label(&d.status);
+            });
+        });
+        if save {
+            let cfg = d.cfg.clone();
+            match cfg.save() {
+                Ok(()) => d.status = "Settings saved.".into(),
+                Err(e) => d.status = format!("Could not save: {e}"),
+            }
+            self.cfg = cfg.clone();
+            let _ = self.cmd.send(Command::UpdateConfig(Box::new(cfg)));
+        }
+        if !open {
+            self.settings = None;
+        }
+    }
+
+    fn handle_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.cfg.close_to_tray
+            && cfg!(windows)
+            && !self.quitting.load(Ordering::SeqCst)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+    }
+}
+
+impl eframe::App for App {
+    /// Runs even while the window is hidden in the tray.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_events(ctx);
+        self.handle_close(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("composer").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.composer(ui);
+            ui.add_space(4.0);
+        });
+        egui::CentralPanel::default().show(ui, |ui| self.transcript(ui));
+        self.settings_window(&ctx);
+        self.alarm_dialog(&ctx);
+        self.confirm_dialog(&ctx);
+    }
+}
