@@ -1,6 +1,6 @@
 [package]
 name = "assistant-tools"
-description = "WinAssist tools: files, processes, alarms, Windows Task Scheduler."
+description = "WinAssist tools: files, processes, alarms, Task Scheduler, Windows settings, Wi-Fi, Bluetooth."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,7 +23,16 @@ globset = "0.4"
 trash = "5"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry"] }
+windows = { version = "0.101", features = [
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry",
+    "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+    "Win32_Graphics_Gdi", "Win32_Devices_Display",
+    "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_Ndis",
+    "Foundation", "Foundation_Collections", "Devices_Radios", "Devices_Bluetooth", "Devices_Enumeration",
+] }
+windows-core = "0.101"
+windows-future = "0.101"
+windows-collections = "0.101"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

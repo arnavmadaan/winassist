@@ -48,7 +48,13 @@ Say "Delete the old installer in Downloads" 4
 Shot "03-approval"
 $null = $wsh.AppActivate("WinAssist"); [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 3
 Shot "04-denied"
-Start-Sleep -Seconds 60
+# Week 2: settings through chat. theme_set needs no approval; turning Wi-Fi off is dangerous.
+Say "Switch to dark mode" 5
+Shot "06-dark-mode"
+Say "Turn wifi off" 4
+Shot "07-wifi-off-approval"
+$null = $wsh.AppActivate("WinAssist"); [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 3
+Start-Sleep -Seconds 45
 Shot "05-alarm"
 Write-Host "installer still there: $(Test-Path (Join-Path $dl 'old-installer.exe'))"
 Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 30

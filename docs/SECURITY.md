@@ -16,6 +16,12 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Prompt injection from tool output | The system prompt marks tool output as data; more importantly, every dangerous action still needs a human click showing the exact action. Tool output is clipped to 24 KB. |
 | Approval fatigue | Only `Dangerous` actions prompt by default; the dialog shows a precise one-line summary plus the raw arguments. Users can opt into approving every change. |
 | API key theft | Keys live in Windows Credential Manager, never in config or logs; the UI only shows the last 4 characters. |
+| Settings changes the user didn't want | All setters return the previous values so they can be undone; setting tools only touch per-user (HKCU) settings, never machine-wide ones, and need no admin rights. |
+| Going offline / locking yourself out | `wifi_disconnect` and turning the Wi-Fi radio off are `Dangerous` (approval), since they cut the model connection and remote access. |
+| Wi-Fi password exposure | Masked in chat cards and approval dialogs (`redact_secrets`); never in summaries, results or logs. It is still sent to the model provider as part of the conversation, like anything you type. |
+| Bluetooth MITM | Pairing auto-accepts only "confirm only"; PIN entry/comparison is left to Settings. Unpairing needs approval. |
+| Settings pages as a URL launcher | `settings_open` takes an enum of 28 `ms-settings:` pages, not a string. |
+| Wallpaper used to read arbitrary files | `wallpaper_set` only accepts image files inside allowed folders (or `C:\Windows\Web`). |
 | Malformed model output | Arguments are deserialised into typed structs; invalid JSON or schema mismatches become error results the model sees, never partial execution. |
 
 ## Known gaps (tracked)

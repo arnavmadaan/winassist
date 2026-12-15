@@ -83,6 +83,32 @@ pub fn schema_for<T: JsonSchema>() -> Value {
     v
 }
 
+/// Argument names whose values are secrets (e.g. a Wi-Fi password).
+pub const SECRET_KEYS: &[&str] = &["password", "passphrase", "secret", "api_key", "token"];
+
+/// Copy of tool arguments with secret values replaced by "••••••", for
+/// anything shown to people or written to logs (chat cards, approval dialogs,
+/// the phone client). The model and the tool still get the real values.
+pub fn redact_secrets(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| {
+                    let secret = SECRET_KEYS.contains(&k.to_ascii_lowercase().as_str());
+                    let v = if secret && !v.is_null() {
+                        Value::String("••••••".into())
+                    } else {
+                        redact_secrets(v)
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(redact_secrets).collect()),
+        other => other.clone(),
+    }
+}
+
 fn parse<A: DeserializeOwned>(args: &Value) -> Result<A, ToolError> {
     if let Some(raw) = args.get("__invalid_json") {
         return Err(ToolError::InvalidArgs(format!(
@@ -181,6 +207,17 @@ mod tests {
         async fn run(&self, a: EchoArgs, _: &ToolContext) -> Result<Value, ToolError> {
             Ok(json!({"text": a.text}))
         }
+    }
+
+    #[test]
+    fn secrets_are_redacted() {
+        let v = json!({"ssid": "Home", "password": "hunter2hunter2", "nested": [{"Token": "abc"}], "token": null});
+        let r = redact_secrets(&v);
+        assert_eq!(r["ssid"], "Home");
+        assert_eq!(r["password"], "••••••");
+        assert_eq!(r["nested"][0]["Token"], "••••••");
+        assert!(r["token"].is_null());
+        assert!(!r.to_string().contains("hunter2"));
     }
 
     #[tokio::test]

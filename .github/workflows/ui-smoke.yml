@@ -3,9 +3,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  pull_request:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ui-smoke-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   ui-smoke:
@@ -15,6 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p assistant-app
+      - run: cargo build --release -p assistant-tools --example tool
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -35,6 +41,10 @@ jobs:
         env:
           GALLIUM_DRIVER: llvmpipe
         run: ./tools/ui-smoke/run.ps1
+      - name: Settings tools (week 2)
+        if: always()
+        shell: pwsh
+        run: ./tools/settings-smoke/run.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -46,10 +56,19 @@ jobs:
         shell: bash
         run: |
           [ -d screenshots ] || exit 0
+          # main publishes to ui-screenshots; other branches/PRs to ui-screenshots-<branch>.
+          REF="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          if [ "$REF" = "main" ]; then BR=ui-screenshots; else BR="ui-screenshots-$(echo "$REF" | tr '/' '-')"; fi
           mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
+          if [ -d screenshots/settings ]; then mkdir /tmp/pub/settings && cp screenshots/settings/* /tmp/pub/settings/; fi
           cd /tmp/pub
           printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
           for f in *.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
-          git init -q -b ui-screenshots
+          if [ -d settings ]; then
+            printf '\n# Settings smoke (week 2)\n\n' >> README.md
+            [ -f settings/results.md ] && cat settings/results.md >> README.md
+            for f in settings/*.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
+          fi
+          git init -q -b "$BR"
                     git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-screenshots
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$BR"

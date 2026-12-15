@@ -21,13 +21,19 @@ class H(http.server.BaseHTTPRequestHandler):
             elif prev_call == "files_search":
                 names = [p["path"].replace("\\", "/").split("/")[-1] for p in r["results"]]
                 msg = reply("Found %d file(s) mentioning 'budget': %s." % (len(names), ", ".join(names)))
+            elif prev_call == "theme_set":
+                msg = reply("Switched to dark mode (it was %s before)." % r["previous"]["apps"])
             elif prev_call == "files_delete":
                 msg = reply("Moved it to the trash. You can restore it from there.")
             else:
                 msg = reply("Done.")
         else:
             t = last["content"].lower()
-            if "memory" in t:
+            if "dark mode" in t:
+                msg = call("theme_set", {"mode": "dark"})
+            elif "wi-fi off" in t or "wifi off" in t:
+                msg = call("radio_set", {"radio": "wifi", "on": False})
+            elif "memory" in t:
                 msg = call("process_list", {"sort_by": "memory", "limit": 5})
             elif "remind" in t:
                 at = (datetime.datetime.now() + datetime.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:00")
