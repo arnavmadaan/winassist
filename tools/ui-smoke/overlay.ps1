@@ -2,8 +2,7 @@
 # Runs after run.ps1 (which writes the config pointing at the scripted model).
 #  1. screen_probe reads Notepad through UI Automation (outline + screenshot).
 #  2. Ctrl+Alt+Space over Notepad with text selected opens the overlay.
-#  3. "Fix grammar" (pressed through UI Automation, via egui's AccessKit tree)
-#     returns the scripted fix; "Replace" writes it back into Notepad.
+#  3. "Fix grammar" (clicked at its position in the overlay) returns the scripted fix; "Replace" writes it back into Notepad.
 #  4. Notepad's text is read back and compared.
 # Results go to $Out\overlay-results.txt as PASS/FAIL lines; the job fails on any FAIL.
 param(
@@ -42,13 +41,7 @@ function FindByName($name, $timeoutSec = 6) {
   } while ((Get-Date) -lt $deadline)
   return $null
 }
-function Press($name) {
-  $e = FindByName $name
-  if (-not $e) { return $false }
-  $p = $null
-  if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return $true }
-  return $false
-}
+function Press($name) { return (PressAt $name) }
 $wsh = New-Object -ComObject WScript.Shell
 $cfgDir = Join-Path $env:APPDATA "WinAssist"
 
@@ -60,19 +53,51 @@ Start-Sleep -Seconds 3
 function FocusNotepad {
   $null = $wsh.AppActivate("sky-note"); Start-Sleep -Milliseconds 500
 }
-function NotepadText {
-  $w = $AE::FromHandle((Get-Process -Id $np.Id).MainWindowHandle)
-  if (-not $w) { return $null }
-  foreach ($t in @([System.Windows.Automation.ControlType]::Document, [System.Windows.Automation.ControlType]::Edit)) {
-    $c = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $t)
-    $e = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
-    if ($e) {
-      $p = $null
-      if ($e.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$p)) { return $p.DocumentRange.GetText(-1) }
-      if ($e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { return $p.Current.Value }
-    }
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class W {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string cls, string title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, StringBuilder l);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
+  public static string EditText(IntPtr top) {
+    IntPtr e = FindWindowEx(top, IntPtr.Zero, "Edit", null);
+    if (e == IntPtr.Zero) e = FindWindowEx(top, IntPtr.Zero, "RichEditD2DPT", null);
+    if (e == IntPtr.Zero) return null;
+    int n = (int)SendMessage(e, 0x000E, IntPtr.Zero, IntPtr.Zero);
+    var sb = new StringBuilder(n + 1);
+    SendMessage(e, 0x000D, (IntPtr)(n + 1), sb);
+    return sb.ToString();
+  }
+  public static void Click(int x, int y) {
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
+    mouse_event(0x02, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(40);
+    mouse_event(0x04, 0, 0, 0, IntPtr.Zero);
+  }
+}
+"@
+function NotepadText { [W]::EditText((Get-Process -Id $np.Id).MainWindowHandle) }
+# The overlay: a top-level "WinAssist" window about 560x460 logical pixels.
+function OverlayRect {
+  $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, "WinAssist")
+  foreach ($w in $Root.FindAll([System.Windows.Automation.TreeScope]::Children, $c)) {
+    $r = $w.Current.BoundingRectangle
+    if ($r.Width -gt 400 -and $r.Width -lt 900 -and $r.Height -lt 700) { return $r }
   }
   return $null
+}
+# egui doesn't publish an AccessKit tree for the overlay's (immediate) viewport,
+# so buttons are pressed by position: offsets measured on the Linux run at 100% scale.
+$Offsets = @{ "Fix grammar" = @(188, 93); "Replace" = @(42, 430); "Undo" = @(247, 430) }
+function PressAt($name) {
+  $r = OverlayRect
+  if (-not $r) { return $false }
+  $o = $Offsets[$name]
+  [W]::Click([int]($r.X + $o[0]), [int]($r.Y + $o[1]))
+  return $true
 }
 FocusNotepad
 [System.Windows.Forms.SendKeys]::SendWait("^a"); Start-Sleep -Milliseconds 300
@@ -108,7 +133,8 @@ FocusNotepad
 [System.Windows.Forms.SendKeys]::SendWait("^a"); Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("^% "); Start-Sleep -Seconds 2
 Shot "11-overlay"
-Check "overlay-opens" ($null -ne (FindByName "Fix grammar")) "quick actions visible after Ctrl+Alt+Space"
+$ov = OverlayRect
+Check "overlay-opens" ($null -ne $ov) "overlay window at $ov"
 
 # 3. Quick action, then Replace.
 Check "fix-grammar-pressed" (Press "Fix grammar") ""
@@ -123,7 +149,7 @@ $text = NotepadText
 Check "notepad-replaced" ($text -match "Hey, can you send me the report by tomorrow\? Thanks\.") "notepad now says: $text"
 
 # Undo restores the original.
-if (FindByName "Undo" 2) {
+if (OverlayRect) {
   $null = Press "Undo"; Start-Sleep -Seconds 2
   $text2 = NotepadText
   Check "undo-restores" ($text2 -match "tmrw") "after Undo: $text2"
