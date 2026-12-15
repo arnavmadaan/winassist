@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>WinAssist</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="title"><span id="dot" class="dot off"></span><span id="pcname">WinAssist</span></div>
+  <div class="actions">
+    <button id="screenBtn" title="Show screen" disabled>Screen</button>
+    <button id="newBtn" title="New chat" disabled>New</button>
+  </div>
+</header>
+
+<main id="chat" aria-live="polite"></main>
+
+<section id="unpaired" class="center hidden">
+  <h1>Not paired yet</h1>
+  <p>On your PC open <b>WinAssist → Settings → Phone</b>, choose <b>Pair a phone</b> and scan the QR code with this phone's camera.</p>
+  <p class="muted">The code works once and expires after 5 minutes. Everything between this phone and your PC is end-to-end encrypted.</p>
+</section>
+
+<footer id="composer">
+  <textarea id="input" rows="1" placeholder="Ask WinAssist…" disabled></textarea>
+  <button id="sendBtn" disabled>Send</button>
+</footer>
+
+<section id="screen" class="hidden">
+  <div class="screenbar">
+    <button id="closeScreen">Close</button>
+    <label class="hidden" id="controlLabel"><input type="checkbox" id="controlToggle"> Control</label>
+    <span id="screenInfo" class="muted"></span>
+  </div>
+  <div id="screenWrap"><img id="screenImg" alt="PC screen"></div>
+  <div id="keys" class="hidden">
+    <input id="typeBox" placeholder="Type on the PC…" autocomplete="off">
+    <button data-key="enter">⏎</button><button data-key="backspace">⌫</button><button data-key="escape">Esc</button>
+  </div>
+</section>
+
+<div id="toast" class="hidden"></div>
+<script src="vendor/nacl-fast.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
