@@ -74,7 +74,10 @@ $first.Refresh()
 $wins = VisibleWindows $first.Id
 $wins | ForEach-Object { Write-Host "  visible window: 0x$($_.Handle.ToString('x')) '$($_.Title)' class=$($_.Class)" }
 Shot "00-background-start"
-Check "background start: running, no visible window" ((-not $first.HasExited) -and @($wins).Count -eq 0)
+# winit keeps an invisible-in-practice helper window ("Winit Thread Event
+# Target", no title, no size) flagged WS_VISIBLE; only real windows count.
+$real = @($wins | Where-Object { $_.Class -ne "Winit Thread Event Target" })
+Check "background start: running, no visible window" ((-not $first.HasExited) -and $real.Count -eq 0)
 $second = Start-Process $exe -PassThru
 $exited = $second.WaitForExit(15000)
 Check "second launch exits (single instance)" $exited
