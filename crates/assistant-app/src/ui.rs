@@ -57,10 +57,13 @@ struct SettingsDraft {
 }
 
 pub struct App {
-    /// Frames left during which the window is forced hidden (`--background`).
-    /// eframe always shows the root window after its first paint, ignoring
-    /// `with_visible(false)`, so we hide it again here.
-    pub hide_frames: u8,
+    /// `--background`: hide the window as soon as eframe shows it, until this
+    /// deadline. eframe always shows the root window after its first paint,
+    /// ignoring `with_visible(false)`.
+    pub hide_until: Option<std::time::Instant>,
+    /// Painted frames so far (eframe shows the window after the first one).
+    painted: u32,
+    hides_sent: u8,
     cfg: Config,
     cmd: mpsc::UnboundedSender<Command>,
     events: std::sync::mpsc::Receiver<UiEvent>,
@@ -143,7 +146,9 @@ impl App {
             secrets::get(cfg.provider.kind).is_some() || cfg.provider.kind == ProviderKind::Custom;
         let cfg_translate = cfg.overlay.translate_to.clone();
         let mut app = Self {
-            hide_frames: 0,
+            hide_until: None,
+            painted: 0,
+            hides_sent: 0,
             cfg,
             cmd,
             events,
@@ -949,10 +954,22 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
         self.handle_close(ctx);
-        if self.hide_frames > 0 {
-            self.hide_frames -= 1;
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            ctx.request_repaint();
+        if let Some(until) = self.hide_until {
+            if std::time::Instant::now() >= until {
+                self.hide_until = None;
+            } else if self.painted > 0 {
+                // eframe has shown the window after the first paint: hide it
+                // again (a few times, in case one raced the show).
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                self.hides_sent += 1;
+                if self.hides_sent >= 3 {
+                    self.hide_until = None;
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
         }
         self.poll_hotkeys();
         if let Some(at) = self.summon_at {
@@ -963,6 +980,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.painted = self.painted.saturating_add(1);
         let ctx = ui.ctx().clone();
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("composer").show(ui, |ui| {

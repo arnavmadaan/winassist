@@ -203,7 +203,8 @@ fn main() -> anyhow::Result<()> {
                 default_target,
             );
             if background {
-                app.hide_frames = 3;
+                app.hide_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
             }
             Ok(Box::new(app))
         }),
