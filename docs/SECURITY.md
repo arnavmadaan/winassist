@@ -51,6 +51,17 @@ everything on screen is treated as untrusted input. Design: [features/sky.md](fe
 | Dangerous key chords | Win+L and Ctrl+Alt+Del are refused; Alt+F4, any Win combination and Ctrl+Shift+Esc need approval. |
 | Clipboard leakage | The Ctrl+C fallback saves and restores the whole clipboard and marks its transient data as excluded from clipboard history and cloud clipboard. Edit controls are read with `EM_GETSEL` first so the clipboard isn't touched. |
 
+## Installer and start-up (week 4)
+
+* Installs per user without admin rights, so the installer can't touch
+  system-wide settings or other users. Start at login is a per-user Run value
+  pointing only at the installed exe (quoted path, fixed `--background` flag).
+* The single-instance mutex and show event live in the session's `Local\`
+  namespace: another user's session can't signal or block this copy.
+* Streaming adds no new data flow: the same request goes to the same provider
+  over TLS; deltas are display-only and phones get them inside the existing
+  encrypted session.
+
 ## Known gaps (tracked)
 
 * Toasts are attributed to PowerShell's AppUserModelID until we ship an
@@ -65,3 +76,6 @@ everything on screen is treated as untrusted input. Design: [features/sky.md](fe
 * The `files_read` tool can read any text file inside allowed folders; files
   with secrets (e.g. `.env`) are readable if you allow their folder. Consider
   narrowing allowed folders.
+* The installer and exe are not code-signed yet; SmartScreen warns on first
+  run and users can't verify the publisher. Download only from the repo's
+  CI artifacts or releases.

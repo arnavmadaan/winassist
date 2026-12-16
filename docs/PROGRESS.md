@@ -1,5 +1,44 @@
 # Progress log
 
+## 2026-12-17 · Week 4: streaming, single instance, start at login, installer (PR #4)
+
+**Built**
+- Streaming replies for DeepSeek/OpenAI-compatible and Anthropic (SSE
+  re-assembled into the normal response, ADR-033), shown live in the desktop
+  chat, Sky overlay and phone app.
+- Single instance: a second launch brings the running window forward and
+  exits (ADR-034).
+- Start at login: Settings and phone checkbox; HKCU Run with `--background`
+  starts hidden in the tray (ADR-035).
+- Per-user Inno Setup installer with Start menu shortcut, AppUserModelID for
+  branded toasts, optional start-at-login task, clean uninstall (ADR-036).
+  See [features/desktop-polish.md](features/desktop-polish.md).
+
+**Checks**
+- `cargo fmt`, clippy `-D warnings` on Linux and `x86_64-pc-windows-gnu`,
+  138 unit tests (5 new SSE tests) pass.
+- Linux: real app + phone app, the "reply streams in" check passes (text grows
+  over time, ends complete, shown once in the desktop chat).
+
+**Found and fixed on Windows CI**
+- The single-instance lock was released right after start-up (the guard lived
+  in eframe's one-shot creator closure), so a second launch started a second
+  copy. `main` now keeps the guard until exit; a Windows unit test covers it.
+- eframe shows the root window after its first paint even with
+  `with_visible(false)`; `--background` now hides it again straight after.
+
+**Verified on `windows-latest` (run 49688640871)**
+- Installer smoke 18/18: 7.2 MB per-user installer, silent install without
+  admin, Start menu shortcut, Run key with `--background`, Installed apps
+  entry, background start with no window, second launch exits and brings the
+  first window up, one process, clean uninstall (app stopped, files, shortcut
+  and Run value removed).
+- Phone over a real Cloudflare tunnel: "reply streams in" passes; all week 3
+  phone and phone-settings checks, Sky overlay and week 1–2 runs still pass.
+
+![After a second launch: one window](images/week4/01-after-second-launch.png)
+![Reply streaming on the phone](images/week4/phone-00-streaming.png)
+
 ## 2026-12-16 · Week 3: phone access (PR #3)
 
 **Built**

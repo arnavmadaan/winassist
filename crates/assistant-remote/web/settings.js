@@ -181,6 +181,7 @@
     }
     showRoots(c.allowed_roots);
     $("cfgTray").checked = c.close_to_tray;
+    $("cfgLogin").checked = !!c.start_at_login;
     const r = c.remote;
     $("cfgRemote").textContent = `${r.transport === "lan" ? "Same Wi-Fi only" : "From anywhere (Cloudflare)"} · mouse and keyboard control ${r.allow_control ? "allowed" : "off"} · ${r.confirm_all_from_phone ? "asks before every change from a phone" : "asks before risky changes"}`;
     $("cfgStatus").textContent = by ? "Changed on " + by + "." : "";
@@ -201,7 +202,7 @@
     }
   }
   function dirty() { cfgDirty = true; $("cfgStatus").textContent = "Not saved yet"; }
-  for (const id of ["cfgModel", "cfgUrl", "cfgReason", "cfgKey", "cfgDanger", "cfgAll", "cfgTray"]) $(id).addEventListener("input", dirty);
+  for (const id of ["cfgModel", "cfgUrl", "cfgReason", "cfgKey", "cfgDanger", "cfgAll", "cfgTray", "cfgLogin"]) $(id).addEventListener("input", dirty);
   $("cfgKind").onchange = (e) => {
     const p = cfg.providers.find((x) => x.kind === e.target.value);
     if (p) { $("cfgUrl").value = p.base_url; $("cfgModel").value = p.models[0] || ""; fillModels(p.kind); }
@@ -224,6 +225,7 @@
       policy: { confirm: $("cfgAll").checked ? "all_changes" : "dangerous_only", disabled_tools: disabled },
       allowed_roots: [...document.querySelectorAll("#cfgRoots [data-root]")].map((r) => r.dataset.root),
       close_to_tray: $("cfgTray").checked,
+      start_at_login: $("cfgLogin").checked,
     };
     if (key) config.api_key = key;
     $("cfgKey").value = "";

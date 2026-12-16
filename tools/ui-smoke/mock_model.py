@@ -73,12 +73,35 @@ class H(http.server.BaseHTTPRequestHandler):
                 msg = call("alarm_set", {"time": at, "label": "Stretch", "kind": "alarm"})
             elif "budget" in t:
                 msg = call("files_search", {"root": "Documents", "contains": "budget"})
+            elif "explain" in t:
+                msg = reply("Streaming means you see my answer while I write it. Each piece arrives over the same connection as soon as the model produces it, so long answers start showing within a moment instead of after the whole reply is done.")
             elif "delete" in t:
                 msg = call("files_delete", {"path": "Downloads/old-installer.exe"})
             else:
                 msg = reply("Hi!")
+        if body.get("stream"):
+            return self.stream(msg)
         out = json.dumps({"choices": [{"message": msg}], "usage": {"prompt_tokens": 900, "completion_tokens": 40}}).encode()
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out)
+    def stream(self, msg):
+        # Server-sent events like OpenAI/DeepSeek: text in small pieces (slowly
+        # enough to see), tool calls split across chunks, usage, then [DONE].
+        import time
+        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+        def ev(d):
+            self.wfile.write(b"data: " + json.dumps(d).encode() + b"\n\n"); self.wfile.flush()
+        text = msg.get("content") or ""
+        words = text.split(" ")
+        for i, w in enumerate(words):
+            ev({"choices": [{"delta": {"content": w + (" " if i < len(words) - 1 else "")}}]})
+            if len(words) > 8: time.sleep(0.12)
+        for i, c in enumerate(msg.get("tool_calls") or []):
+            args = c["function"]["arguments"]; half = len(args) // 2
+            ev({"choices": [{"delta": {"tool_calls": [{"index": i, "id": c["id"], "type": "function", "function": {"name": c["function"]["name"], "arguments": args[:half]}}]}}]})
+            ev({"choices": [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": args[half:]}}]}}]})
+        ev({"choices": [{"delta": {}, "finish_reason": "tool_calls" if msg.get("tool_calls") else "stop"}]})
+        ev({"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 40}})
+        self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
     def log_message(self, *a): pass
 if __name__ == '__main__':
     http.server.HTTPServer(('127.0.0.1', 18090), H).serve_forever()

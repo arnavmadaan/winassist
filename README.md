@@ -12,7 +12,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 |---|---|---|
 | ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
 
-> Status: **week 3 of 4** (core assistant, Windows settings, phone access). Screenshots are from the Linux dev
+> Status: **week 4 of 4** (core assistant, Windows settings, phone access, on-screen assistant, streaming replies and an installer). Screenshots are from the Linux dev
 > build driven by a mock model; see [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## What it can do (week 1)
@@ -32,10 +32,15 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 
 ![On-screen assistant over Notepad on Windows](docs/screenshots/sky/windows-overlay.png)
 
-Coming next: remote control from your phone over the internet with QR pairing
-and screen streaming. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Replies stream in word by word, WinAssist runs as a single tray instance,
+can start quietly when you sign in, and ships as a per-user installer (no
+admin rights). See [docs/features/desktop-polish.md](docs/features/desktop-polish.md)
+and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
+
+Download `WinAssist-Setup-<version>.exe` (CI artifact `winassist-installer`)
+and run it, or build from source:
 
 ```powershell
 # Windows, with Rust installed (https://rustup.rs)

@@ -90,3 +90,21 @@ Needs a real PC:
 - [ ] An elevated window (Task Manager as admin) → clear "elevated" message instead of silent failure
 - [ ] Hung app (Resource Monitor "suspend process" on Notepad) → overlay reports a timeout within ~2 s and works again in another app
 - [ ] 100 summons in a row: memory in Task Manager stays flat
+
+## Week 4: streaming, single instance, start at login, installer
+
+Automated on `windows-latest`: the workflow builds the installer with Inno
+Setup and `tools/installer-smoke/run.ps1` installs it silently, checks files,
+Start menu shortcut, Run key and the Installed apps entry, launches with
+`--background` (no window), launches again (second copy exits, first shows),
+then uninstalls and checks everything is removed. The phone smoke test checks
+that a reply streams in (grows over time, shown once).
+
+Needs a real PC:
+- [ ] Double-click the installer: no UAC prompt, Start menu entry appears, app starts
+- [ ] Sign out and in with "start at login" ticked: WinAssist is in the tray, no window
+- [ ] Untick it in Task Manager → Startup apps: Settings shows it unticked next start
+- [ ] Launch from Start menu while running: the existing window comes forward
+- [ ] Reminder toast shows "WinAssist" as the sender (installed build)
+- [ ] With a real DeepSeek key, a long answer streams in the chat, overlay and phone
+- [ ] Uninstall from Settings → Apps: app closes, files and startup entry gone, key kept in Credential Manager

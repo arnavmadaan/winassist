@@ -66,6 +66,31 @@ jobs:
         env:
           GALLIUM_DRIVER: llvmpipe
         run: ./tools/remote-smoke/run.ps1
+      # Week 4: build the per-user installer, then install, launch, single-instance and uninstall checks.
+      - name: Build installer (Inno Setup 6)
+        if: always()
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $c = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $c)) { choco install innosetup -y --no-progress | Out-Null }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          } else { $iscc = $iscc.Source }
+          & $iscc /Q /DAppVersion=0.1.0 installer\winassist.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem target\installer
+      - name: Installer, start at login and single instance (week 4)
+        if: always()
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/installer-smoke/run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winassist-installer
+          path: target/installer/*.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,7 +107,7 @@ jobs:
           if [ "$REF" = "main" ]; then BR=ui-screenshots; else BR="ui-screenshots-$(echo "$REF" | tr '/' '-')"; fi
           mkdir /tmp/pub && cp screenshots/*.png /tmp/pub/
           cp screenshots/*.jpg screenshots/*.txt /tmp/pub/ 2>/dev/null || true
-                    for d in settings phone; do
+                    for d in settings phone installer; do
             if [ -d "screenshots/$d" ]; then mkdir -p "/tmp/pub/$d" && cp -r "screenshots/$d"/* "/tmp/pub/$d/"; fi
           done
           cd /tmp/pub
@@ -99,6 +124,11 @@ jobs:
             for f in phone/*.png; do printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
             [ -f phone/settings-checks.md ] && printf '\n# Phone Settings screen\n\n| check | pass |\n|---|---|\n' >> README.md && cat phone/settings-checks.md >> README.md
             for f in phone/settings/*.png; do [ -f "$f" ] && printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
+          fi
+          if [ -d installer ]; then
+            printf '\n# Installer (week 4)\n\n' >> README.md
+            [ -f installer/results.md ] && cat installer/results.md >> README.md
+            for f in installer/*.png; do [ -f "$f" ] && printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
           fi
           git init -q -b "$BR"
                     git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"

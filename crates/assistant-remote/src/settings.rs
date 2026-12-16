@@ -34,6 +34,7 @@ pub fn view(cfg: &Config, has_key: bool, tools: &[ToolInfo]) -> ConfigView {
             .map(|p| p.display().to_string())
             .collect(),
         close_to_tray: cfg.close_to_tray,
+        start_at_login: cfg.start_at_login,
         remote: cfg.remote.clone(),
         tools: tools.to_vec(),
     }
@@ -93,6 +94,9 @@ impl ConfigUpdate {
         cfg.policy = policy;
         cfg.allowed_roots = roots;
         cfg.close_to_tray = self.close_to_tray;
+        if let Some(on) = self.start_at_login {
+            cfg.start_at_login = on;
+        }
         Ok(cfg)
     }
 }
@@ -167,6 +171,7 @@ mod tests {
             policy: cfg.policy.clone(),
             allowed_roots: vec![],
             close_to_tray: false,
+            start_at_login: None,
             api_key: None,
         }
     }

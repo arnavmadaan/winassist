@@ -108,13 +108,16 @@ function send(m) { if (!session || ws.readyState !== 1) return toast("Not connec
 
 // ---- incoming ----
 let thinking = null;
+let live = null; // assistant bubble being streamed
 function onMsg(m) {
   if (m.t !== "thinking" && thinking) { thinking.remove(); thinking = null; }
+  if (m.t !== "assistant_delta" && m.t !== "assistant" && m.t !== "frame" && m.t !== "pong") live = null;
   switch (m.t) {
+    case "assistant_delta": if (live) { live.textContent += m.text; scroll(); } else live = add("msg assistant", m.text); break;
     case "hello": $("pcname").textContent = m.pc_name || "WinAssist"; allowControl = m.allow_control; $("controlLabel").classList.toggle("hidden", !allowControl); break;
     case "user": { const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "from " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); break; }
     case "thinking": if (!thinking) thinking = add("thinking", "Thinking…"); break;
-    case "assistant": add("msg assistant", m.text); break;
+    case "assistant": if (live) { live.textContent = m.text; live = null; scroll(); } else add("msg assistant", m.text); break;
     case "tool_started": { const d = add("tool running"); const b = document.createElement("b"); b.textContent = m.summary; d.appendChild(b); tools.set(m.id, d); break; }
     case "tool_finished": { const d = tools.get(m.id); if (d) { d.className = "tool " + (m.ok ? "ok" : "fail"); if (!m.ok) d.title = m.output; } break; }
     case "tool_denied": { const d = tools.get(m.id); if (d) d.className = "tool denied"; break; }
