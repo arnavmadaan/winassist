@@ -19,7 +19,25 @@
   138 unit tests (5 new SSE tests) pass.
 - Linux: real app + phone app, the "reply streams in" check passes (text grows
   over time, ends complete, shown once in the desktop chat).
-- Windows CI: see the PR for the installer smoke results and screenshots.
+
+**Found and fixed on Windows CI**
+- The single-instance lock was released right after start-up (the guard lived
+  in eframe's one-shot creator closure), so a second launch started a second
+  copy. `main` now keeps the guard until exit; a Windows unit test covers it.
+- eframe shows the root window after its first paint even with
+  `with_visible(false)`; `--background` now hides it again straight after.
+
+**Verified on `windows-latest` (run 49688640871)**
+- Installer smoke 18/18: 7.2 MB per-user installer, silent install without
+  admin, Start menu shortcut, Run key with `--background`, Installed apps
+  entry, background start with no window, second launch exits and brings the
+  first window up, one process, clean uninstall (app stopped, files, shortcut
+  and Run value removed).
+- Phone over a real Cloudflare tunnel: "reply streams in" passes; all week 3
+  phone and phone-settings checks, Sky overlay and week 1–2 runs still pass.
+
+![After a second launch: one window](images/week4/01-after-second-launch.png)
+![Reply streaming on the phone](images/week4/phone-00-streaming.png)
 
 ## 2026-12-16 · Week 3: phone access (PR #3)
 
