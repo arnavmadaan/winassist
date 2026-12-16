@@ -12,6 +12,34 @@ function Shot($name) {
   $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
   $g.Dispose(); $bmp.Dispose()
 }
+
+Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class WinEnum {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  public static List<string[]> Visible(uint pid) {
+    var r = new List<string[]>();
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid && IsWindowVisible(h)) {
+        var t = new StringBuilder(256); GetWindowText(h, t, 256);
+        var c = new StringBuilder(256); GetClassName(h, c, 256);
+        r.Add(new[] { h.ToInt64().ToString("x"), t.ToString(), c.ToString() });
+      }
+      return true;
+    }, IntPtr.Zero);
+    return r;
+  }
+}
+"@
+function VisibleWindows($procId) {
+  [WinEnum]::Visible([uint32]$procId) | ForEach-Object { [pscustomobject]@{ Handle = [Convert]::ToInt64($_[0], 16); Title = $_[1]; Class = $_[2] } }
+}
 $results = [ordered]@{}
 function Check($name, $ok) { $results[$name] = [bool]$ok; Write-Host ("{0}: {1}" -f $name, [bool]$ok) }
 
@@ -43,13 +71,16 @@ Copy-Item target\release\*.dll $dir -ErrorAction SilentlyContinue
 $first = Start-Process $exe -ArgumentList "--background" -PassThru
 Start-Sleep -Seconds 8
 $first.Refresh()
-Check "background start: running, no visible window" ((-not $first.HasExited) -and $first.MainWindowHandle -eq 0)
+$wins = VisibleWindows $first.Id
+$wins | ForEach-Object { Write-Host "  visible window: 0x$($_.Handle.ToString('x')) '$($_.Title)' class=$($_.Class)" }
+Shot "00-background-start"
+Check "background start: running, no visible window" ((-not $first.HasExited) -and @($wins).Count -eq 0)
 $second = Start-Process $exe -PassThru
 $exited = $second.WaitForExit(15000)
 Check "second launch exits (single instance)" $exited
 Start-Sleep -Seconds 3
 $first.Refresh()
-Check "first instance shows its window when launched again" ($first.MainWindowHandle -ne 0)
+Check "first instance shows its window when launched again" (@(VisibleWindows $first.Id | Where-Object { $_.Title -eq "WinAssist" }).Count -ge 1)
 Check "only one WinAssist running" (@(Get-Process winassist -ErrorAction SilentlyContinue).Count -eq 1)
 Shot "01-after-second-launch"
 
