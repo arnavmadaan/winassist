@@ -104,3 +104,19 @@ mod imp {
 }
 
 pub use imp::{Guard, acquire};
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_acquire_sees_the_first_until_it_is_dropped() {
+        let first = match acquire() {
+            Instance::Primary(g) => g,
+            Instance::AlreadyRunning => panic!("first acquire should be primary"),
+        };
+        assert!(matches!(acquire(), Instance::AlreadyRunning));
+        drop(first);
+        assert!(matches!(acquire(), Instance::Primary(_)));
+    }
+}

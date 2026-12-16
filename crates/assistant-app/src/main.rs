@@ -153,12 +153,16 @@ fn main() -> anyhow::Result<()> {
     };
 
     let handle = rt.handle().clone();
+    // The creator closure below runs once and is then dropped, so it only gets
+    // a clone: `guard` itself must live until the app exits, or the
+    // single-instance mutex is released after start-up.
+    let show_guard = guard.clone();
     eframe::run_native(
         "WinAssist",
         options,
         Box::new(move |cc| {
             let c = cc.egui_ctx.clone();
-            guard.on_show(move || tray_show(&c));
+            show_guard.on_show(move || tray_show(&c));
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
             let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone(), remote.hub.clone());
             let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -187,7 +191,7 @@ fn main() -> anyhow::Result<()> {
                 cmd_rx,
             ));
 
-            Ok(Box::new(ui::App::new(
+            let mut app = ui::App::new(
                 cc,
                 cfg,
                 cmd_tx,
@@ -197,10 +201,15 @@ fn main() -> anyhow::Result<()> {
                 quitting,
                 remote,
                 default_target,
-            )))
+            );
+            if background {
+                app.hide_frames = 3;
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("UI error: {e}"))?;
+    drop(guard);
     rt.shutdown_timeout(std::time::Duration::from_secs(1));
     Ok(())
 }

@@ -57,6 +57,10 @@ struct SettingsDraft {
 }
 
 pub struct App {
+    /// Frames left during which the window is forced hidden (`--background`).
+    /// eframe always shows the root window after its first paint, ignoring
+    /// `with_visible(false)`, so we hide it again here.
+    pub hide_frames: u8,
     cfg: Config,
     cmd: mpsc::UnboundedSender<Command>,
     events: std::sync::mpsc::Receiver<UiEvent>,
@@ -139,6 +143,7 @@ impl App {
             secrets::get(cfg.provider.kind).is_some() || cfg.provider.kind == ProviderKind::Custom;
         let cfg_translate = cfg.overlay.translate_to.clone();
         let mut app = Self {
+            hide_frames: 0,
             cfg,
             cmd,
             events,
@@ -944,6 +949,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
         self.handle_close(ctx);
+        if self.hide_frames > 0 {
+            self.hide_frames -= 1;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            ctx.request_repaint();
+        }
         self.poll_hotkeys();
         if let Some(at) = self.summon_at {
             // Nothing else wakes an idle app for the test hook.
