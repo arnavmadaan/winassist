@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111318">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101116" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>WinAssist</title>
@@ -16,15 +18,25 @@
 <header>
   <div class="title"><span id="dot" class="dot off"></span><span id="pcname">WinAssist</span></div>
   <div class="actions">
-    <button id="setBtn" title="Settings" disabled>Settings</button>
-    <button id="screenBtn" title="Show screen" disabled>Screen</button>
-    <button id="newBtn" title="New chat" disabled>New</button>
+    <button id="screenBtn" title="Show screen" disabled><i class="ic i-monitor" aria-hidden="true"></i>Screen</button>
+    <button id="newBtn" class="icon quiet i-note-pencil" title="New chat" disabled>New chat</button>
+    <button id="setBtn" class="icon quiet i-gear-six" title="Settings" disabled>Settings</button>
   </div>
 </header>
 
 <main id="chat" aria-live="polite"></main>
+<section id="hero">
+  <i class="ic i-star" aria-hidden="true"></i>
+  <h1>What should your PC do?</h1>
+  <p class="muted">Ask for anything, or open the live screen to do it yourself.</p>
+  <button class="idea"><i class="ic i-chart-bar" aria-hidden="true"></i>What's using the most memory?</button>
+  <button class="idea"><i class="ic i-moon" aria-hidden="true"></i>Switch to dark mode</button>
+  <button class="idea"><i class="ic i-alarm" aria-hidden="true"></i>Remind me in 20 minutes to stretch</button>
+  <button class="idea"><i class="ic i-magnifying-glass" aria-hidden="true"></i>Find the PDFs in my Downloads</button>
+</section>
 
 <section id="unpaired" class="center hidden">
+  <i class="ic i-device-mobile" aria-hidden="true"></i>
   <h1>Not paired yet</h1>
   <p>On your PC open <b>WinAssist → Settings → Phone</b>, choose <b>Pair a phone</b> and scan the QR code with this phone's camera.</p>
   <p class="muted">The code works once and expires after 5 minutes. Everything between this phone and your PC is end-to-end encrypted.</p>
@@ -36,14 +48,14 @@
   <button id="voiceCancel">Cancel</button>
 </div>
 <footer id="composer">
-  <textarea id="input" rows="1" placeholder="Ask WinAssist…" disabled></textarea>
-  <button id="micBtn" class="mic" aria-label="Speak" disabled><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1a7 7 0 0 0 6-6.9h-2Z"/></svg></button>
-  <button id="sendBtn" disabled>Send</button>
+  <div class="box"><textarea id="input" rows="1" placeholder="Ask WinAssist…" disabled></textarea>
+  <button id="micBtn" class="mic icon" aria-label="Speak" disabled></button>
+  <button id="sendBtn" class="send icon" disabled>Send</button></div>
 </footer>
 
 <section id="screen" class="hidden">
   <div class="screenbar">
-    <button id="closeScreen">Close</button>
+    <button id="closeScreen" class="icon quiet i-arrow-left">Close</button>
     <select id="monitorSel" class="hidden" aria-label="Monitor"></select>
     <span id="screenInfo" class="muted"></span>
     <button id="zoomReset" class="hidden">Fit</button>
@@ -51,12 +63,12 @@
   <div id="screenWrap"><img id="screenImg" alt="PC screen" draggable="false"><div id="tapDot" class="hidden"></div></div>
   <div id="activity" class="hidden" aria-live="polite"></div>
   <div class="modes" role="tablist">
-    <button id="modeAsk" class="tab on" role="tab">Ask</button>
-    <button id="modeTouch" class="tab" role="tab">Touch</button>
-    <button id="modeSky" class="tab" role="tab">Sky</button>
+    <button id="modeAsk" class="tab on" role="tab"><i class="ic i-chat-circle" aria-hidden="true"></i>Ask</button>
+    <button id="modeTouch" class="tab" role="tab"><i class="ic i-hand-tap" aria-hidden="true"></i>Touch</button>
+    <button id="modeSky" class="tab" role="tab"><i class="ic i-star" aria-hidden="true"></i>Sky</button>
   </div>
   <div id="askPane" class="toolpane">
-    <div class="inline"><textarea id="taskInput" rows="1" placeholder="Tell the PC what to do…"></textarea><button id="taskGo" class="primary">Go</button></div>
+    <div class="box"><textarea id="taskInput" rows="1" placeholder="Tell the PC what to do…"></textarea><button id="taskGo" class="send icon primary">Go</button></div>
   </div>
   <div id="keys" class="toolpane hidden">
     <div class="muted" id="touchHint">Tap to click, hold for right-click, swipe to scroll, hold and move to drag, pinch to zoom.</div>
@@ -71,7 +83,7 @@
     </div>
   </div>
   <div id="skyPane" class="toolpane hidden">
-    <div class="inline"><select id="skyWin" aria-label="App on the PC"></select><button id="skyRefresh">Refresh</button></div>
+    <div class="inline"><select id="skyWin" aria-label="App on the PC"></select><button id="skyRefresh" class="icon i-arrows-clockwise">Refresh</button></div>
     <div id="skySel" class="skytext muted"></div>
     <div id="skyActions" class="keyrow hidden">
       <button data-sky="fix_grammar">Fix grammar</button><button data-sky="rewrite">Rewrite</button><button data-sky="shorter">Shorter</button><button data-sky="formal">Formal</button><button data-sky="casual">Casual</button><button data-sky="translate">Translate…</button><button data-sky="explain">Explain</button>
@@ -87,7 +99,7 @@
 
 <section id="settings" class="hidden">
   <div class="setbar">
-    <button id="closeSettings">Close</button>
+    <button id="closeSettings" class="icon quiet i-arrow-left">Close</button>
     <div class="tabs" role="tablist">
       <button id="tabPc" class="tab on" role="tab">This PC</button>
       <button id="tabApp" class="tab" role="tab">WinAssist</button>
@@ -95,9 +107,9 @@
   </div>
   <div id="pcPane" class="pane">
     <div class="card" id="secAppearance">
-      <h2>Appearance</h2>
+      <h2><i class="ic i-palette" aria-hidden="true"></i>Appearance</h2>
       <div class="field"><span>Mode</span><div class="seg"><button id="themeLight">Light</button><button id="themeDark">Dark</button></div></div>
-      <div class="field"><span>Accent colour</span><div class="inline"><input type="color" id="accentPick" value="#0078d4"><button id="accentApply">Apply</button><button id="accentAuto">Automatic</button></div></div>
+      <div class="field col"><span>Accent colour</span><div class="inline"><input type="color" id="accentPick" value="#0078d4"><button id="accentApply">Apply</button><button id="accentAuto">Automatic</button></div></div>
       <div class="field col"><span>Wallpaper</span>
         <div class="inline"><select id="wallList"><option value="">Built-in pictures…</option></select><button id="wallUse">Use</button></div>
         <div class="inline"><label class="filebtn">Send a photo from this phone<input type="file" id="wallFile" accept="image/*"></label>
@@ -107,7 +119,7 @@
       <div class="status" data-for="appearance"></div>
     </div>
     <div class="card" id="secTaskbar">
-      <h2>Taskbar</h2>
+      <h2><i class="ic i-windows-logo" aria-hidden="true"></i>Taskbar</h2>
       <div class="field"><span>Icons</span><div class="seg"><button id="tbLeft">Left</button><button id="tbCenter">Centre</button></div></div>
       <label class="field"><span>Hide automatically</span><input type="checkbox" id="tbAutoHide"></label>
       <label class="field"><span>Task View button</span><input type="checkbox" id="tbTaskView"></label>
@@ -116,7 +128,7 @@
       <div class="status" data-for="taskbar"></div>
     </div>
     <div class="card" id="secSound">
-      <h2>Sound and screen</h2>
+      <h2><i class="ic i-speaker-high" aria-hidden="true"></i>Sound and screen</h2>
       <div class="field"><span>Volume <b id="volVal"></b></span><input type="range" id="vol" min="0" max="100"></div>
       <label class="field"><span>Mute</span><input type="checkbox" id="mute"></label>
       <div class="status" data-for="sound"></div>
@@ -124,28 +136,28 @@
       <div class="status" data-for="brightness"></div>
     </div>
     <div class="card" id="secWifi">
-      <h2>Wi-Fi</h2>
+      <h2><i class="ic i-wifi-high" aria-hidden="true"></i>Wi-Fi</h2>
       <div class="field"><span>Wi-Fi radio</span><div class="seg"><button id="wifiOn">On</button><button id="wifiOff">Off</button></div></div>
       <div class="inline"><button id="wifiScan">Find networks</button><button id="wifiDisc">Disconnect</button></div>
       <div id="wifiNets" class="list"></div>
       <div class="status" data-for="wifi"></div>
     </div>
     <div class="card" id="secBt">
-      <h2>Bluetooth</h2>
+      <h2><i class="ic i-bluetooth" aria-hidden="true"></i>Bluetooth</h2>
       <div class="field"><span>Bluetooth <b id="btState"></b></span><div class="seg"><button id="btOn">On</button><button id="btOff">Off</button></div></div>
       <div class="inline"><button id="btScan">Find nearby devices</button></div>
       <div id="btDevs" class="list"></div>
       <div class="status" data-for="bt"></div>
     </div>
     <div class="card">
-      <h2>Open on the PC</h2>
+      <h2><i class="ic i-arrow-square-out" aria-hidden="true"></i>Open on the PC</h2>
       <div class="inline"><select id="pageSel"></select><button id="pageOpen">Open</button></div>
       <div class="status" data-for="page"></div>
     </div>
   </div>
   <div id="appPane" class="pane hidden">
     <div class="card">
-      <h2>Model provider</h2>
+      <h2><i class="ic i-sparkle" aria-hidden="true"></i>Model provider</h2>
       <div class="field"><span>Provider</span><select id="cfgKind"></select></div>
       <div class="field col"><span>Model</span><input id="cfgModel" list="cfgModels" autocomplete="off"><datalist id="cfgModels"></datalist></div>
       <div class="field col"><span>Base URL</span><input id="cfgUrl" autocomplete="off" inputmode="url"></div>
@@ -153,30 +165,31 @@
       <div class="field col"><span>API key <b id="cfgKeyState"></b></span><input id="cfgKey" type="password" placeholder="Paste a new key to replace it" autocomplete="off"></div>
     </div>
     <div class="card">
-      <h2>Voice</h2>
+      <h2><i class="ic i-microphone" aria-hidden="true"></i>Voice</h2>
       <div class="field"><span>Speech recognition</span><select id="cfgVoice"></select></div>
       <label class="field"><span>Send as soon as I stop talking</span><input type="checkbox" id="cfgVoiceSend"></label>
       <div class="muted" id="cfgVoiceState"></div>
       <div class="muted">Groq and custom speech servers are set up on the PC, in Settings › Voice.</div>
     </div>
     <div class="card">
-      <h2>Safety</h2>
+      <h2><i class="ic i-shield-warning" aria-hidden="true"></i>Safety</h2>
       <label class="field"><span>Ask before risky actions only</span><input type="radio" name="confirm" value="dangerous_only" id="cfgDanger"></label>
       <label class="field"><span>Ask before every change</span><input type="radio" name="confirm" value="all_changes" id="cfgAll"></label>
       <details><summary>Enabled tools</summary><div id="cfgTools" class="list"></div></details>
     </div>
     <div class="card">
-      <h2>Allowed folders</h2>
+      <h2><i class="ic i-folder" aria-hidden="true"></i>Allowed folders</h2>
       <div class="muted">File tools can only read and change things inside these folders on the PC.</div>
       <div id="cfgRoots" class="list"></div>
       <div class="inline"><input id="cfgNewRoot" placeholder="C:\Users\you\Documents" autocomplete="off"><button id="cfgAddRoot">Add</button></div>
     </div>
     <div class="card">
+      <h2><i class="ic i-power" aria-hidden="true"></i>Running</h2>
       <label class="field"><span>Keep running in the tray when the window is closed</span><input type="checkbox" id="cfgTray"></label>
       <label class="field"><span>Start WinAssist when I sign in</span><input type="checkbox" id="cfgLogin"></label>
     </div>
     <div class="card">
-      <h2>Phone access</h2>
+      <h2><i class="ic i-device-mobile" aria-hidden="true"></i>Phone access</h2>
       <div class="muted" id="cfgRemote"></div>
       <div class="muted">For safety these can only be changed on the PC.</div>
     </div>

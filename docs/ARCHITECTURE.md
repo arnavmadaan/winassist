@@ -88,7 +88,7 @@ main thread (winit/egui)                 tokio runtime (2 workers)
 │ ui::App                    │──────────▶ │ worker::run                  │
 │  transcript, composer      │  (mpsc)    │  owns history, builds Agent  │
 │  confirm modal, alarm modal│            │  spawns one turn at a time   │
-│  settings window           │ ◀────────  │                              │
+│  settings screen           │ ◀────────  │                              │
 │ tray (tray-icon)           │  UiEvent   │ AlarmStore::run (scheduler)  │
 └────────────────────────────┘ (std mpsc + └──────────────────────────────┘
                                 request_repaint)
@@ -102,6 +102,10 @@ main thread (winit/egui)                 tokio runtime (2 workers)
   menu exits.
 * `secrets` stores API keys in Windows Credential Manager (`CredWriteW`).
 * `notify` shows toasts via WinRT (`tauri-winrt-notification`).
+* `theme` holds the look: the light and dark palettes, the bundled fonts and
+  every shared control (buttons, switches, cards, dialogs). Screens live in
+  `ui/chat.rs`, `ui/settings.rs` and `overlay.rs` and use only those controls.
+  `markdown` draws replies. See [features/look.md](features/look.md).
 
 ## assistant-remote (week 3)
 

@@ -4,6 +4,8 @@
 //! The microphone is only open between a click (or the talk hotkey) and the
 //! end of that one request. Audio stays in memory and is never written to disk.
 
+use crate::icons;
+use crate::theme::{self, Kind};
 use crate::worker::{Command, UiEvent, UiSink};
 use assistant_core::speech::{self, Endpointer, Heard, Resampler};
 use eframe::egui::{self, Color32, RichText};
@@ -157,26 +159,20 @@ impl Voice {
         self.error = None;
     }
 
-    /// The microphone button.
-    pub fn button(&mut self, ui: &mut egui::Ui, target: Target, size: egui::Vec2) {
+    /// The microphone button, `d` points across.
+    pub fn button(&mut self, ui: &mut egui::Ui, target: Target, d: f32) {
         let on = self.active_for(target);
-        let mut b = egui::Button::new("");
-        if on {
-            b = b.fill(Color32::from_rgb(220, 38, 38));
-        }
-        let hint = if on {
-            "Stop listening"
+        let r = if on {
+            theme::icon_button(ui, icons::CHECK, "Stop listening", Kind::Danger, d)
         } else {
-            "Speak instead of typing"
+            theme::icon_button(
+                ui,
+                icons::MICROPHONE,
+                "Speak instead of typing",
+                Kind::Quiet,
+                d,
+            )
         };
-        let r = ui.add_sized(size, b).on_hover_text(hint);
-        let color = if on {
-            Color32::WHITE
-        } else {
-            ui.style().interact(&r).text_color()
-        };
-        paint_microphone(ui.painter(), r.rect.center(), color);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
         if r.clicked() {
             self.toggle(target);
         }
@@ -184,38 +180,46 @@ impl Voice {
 
     /// "Listening…" with a level meter, or the last problem. Draws nothing when idle.
     pub fn status(&mut self, ui: &mut egui::Ui, target: Target) {
+        let p = theme::pal(ui);
         if let Some(a) = self.active.as_ref().filter(|a| a.target == target) {
-            let (mut finish, mut cancel) = (false, false);
+            let mut cancel = false;
             ui.horizontal(|ui| {
+                ui.set_height(34.0);
                 if a.transcribing {
-                    ui.spinner();
-                    ui.label(RichText::new("Writing down what you said…").weak());
+                    ui.add(egui::Spinner::new().size(15.0).color(p.accent));
+                    ui.label(RichText::new("Writing down what you said…").color(p.muted));
                 } else {
                     let level = f32::from_bits(a.control.level.load(Ordering::Relaxed));
-                    ui.label(
-                        RichText::new("Listening…")
-                            .strong()
-                            .color(Color32::from_rgb(220, 38, 38)),
-                    );
-                    ui.add(egui::ProgressBar::new(level).desired_width(110.0));
-                    ui.label(RichText::new(format!("{} s", a.started.elapsed().as_secs())).weak());
-                    finish = ui.button("Done").clicked();
-                    ui.ctx().request_repaint_after(Duration::from_millis(60));
+                    let t = a.started.elapsed().as_secs_f32();
+                    level_bars(ui, level, t, p.danger);
+                    ui.label(RichText::new("Listening…").font(theme::semi(14.0)));
+                    ui.label(RichText::new(format!("{} s", t as u32)).color(p.muted));
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
                 }
-                cancel = ui.button("Cancel").clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = theme::button(ui, "Cancel", Kind::Quiet).clicked();
+                });
             });
-            if finish {
-                self.finish();
-            }
             if cancel {
                 self.cancel();
             }
         } else if let Some((_, e)) = self.error.as_ref().filter(|(t, _)| *t == target) {
             let mut close = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(Color32::from_rgb(220, 38, 38), e);
-                close = ui.small_button("Dismiss").clicked();
-            });
+            egui::Frame::new()
+                .fill(p.danger_soft)
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let w = ui.available_width() - 36.0;
+                        ui.add_sized(
+                            [w, 0.0],
+                            egui::Label::new(RichText::new(e).size(13.0).color(p.danger)).wrap(),
+                        );
+                        close = theme::icon_button(ui, icons::X, "Dismiss", Kind::Quiet, 26.0)
+                            .clicked();
+                    });
+                });
             if close {
                 self.clear_error();
             }
@@ -223,24 +227,20 @@ impl Voice {
     }
 }
 
-/// The built-in fonts have no microphone glyph, so draw one.
-fn paint_microphone(p: &egui::Painter, c: egui::Pos2, color: Color32) {
-    let line = egui::Stroke::new(1.6, color);
-    let at = |x: f32, y: f32| c + egui::vec2(x, y);
-    p.rect_filled(
-        egui::Rect::from_min_max(at(-2.8, -8.0), at(2.8, 2.0)),
-        2.8,
-        color,
-    );
-    let cup = (0..=12)
-        .map(|i| {
-            let a = std::f32::consts::PI * i as f32 / 12.0;
-            at(5.5 * a.cos(), -0.5 + 5.5 * a.sin())
-        })
-        .collect();
-    p.add(egui::Shape::line(cup, line));
-    p.line_segment([at(0.0, 5.0), at(0.0, 8.0)], line);
-    p.line_segment([at(-3.0, 8.0), at(3.0, 8.0)], line);
+/// Bars that move with the loudness.
+fn level_bars(ui: &mut egui::Ui, level: f32, t: f32, color: Color32) {
+    const N: usize = 9;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(N as f32 * 5.0, 24.0), egui::Sense::hover());
+    for i in 0..N {
+        let wave = 0.6 + 0.4 * (t * 9.0 + i as f32 * 1.3).sin();
+        let h = 4.0 + 20.0 * (level * 1.6).min(1.0) * wave;
+        let x = rect.left() + 2.0 + i as f32 * 5.0;
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(3.0, h)),
+            1.5,
+            color,
+        );
+    }
 }
 
 /// Who asked for a transcript.

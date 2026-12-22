@@ -77,7 +77,7 @@
 
   // ---- ask ----
   const task = $("taskInput");
-  function showBusy() { $("taskGo").textContent = busy ? "Stop" : "Go"; $("taskGo").className = busy ? "danger" : "primary"; }
+  function showBusy() { $("taskGo").textContent = busy ? "Stop" : "Go"; $("taskGo").className = "send icon " + (busy ? "danger" : "primary"); }
   function go() {
     if (busy) return send({ t: "stop" });
     const text = task.value.trim(); if (!text || !sendTask(text)) return;

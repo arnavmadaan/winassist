@@ -5,13 +5,16 @@ mod autostart;
 #[cfg(windows)]
 mod hotkey;
 mod icon;
+mod icons;
 mod instance;
+mod markdown;
 mod notify;
 mod overlay;
 mod phone_sky;
 mod release_ui;
 mod remote;
 mod secrets;
+mod theme;
 #[cfg(windows)]
 mod tray;
 mod ui;
@@ -147,7 +150,7 @@ fn main() -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("WinAssist")
-            .with_inner_size([520.0, 720.0])
+            .with_inner_size([560.0, 740.0])
             .with_min_inner_size([380.0, 420.0])
             .with_visible(!background)
             .with_icon(egui::IconData {

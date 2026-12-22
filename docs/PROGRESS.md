@@ -1,5 +1,20 @@
 # Progress log
 
+## 2026-12-22 · New look
+
+**Built**
+- One design for the chat, Settings, approvals, alarms, the on-screen
+  assistant and the phone page, in light and dark. ADR-055..057, see
+  [features/look.md](features/look.md).
+- Settings is a screen with seven tabs. Replies show bold, lists and code.
+- The pop-up starts compact and grows when there is something to show.
+
+**Checks**: all unit tests; on Linux `tools/ui-smoke/chat-linux.sh` (new),
+`overlay-linux.sh`, `tools/voice-smoke/desktop-linux.sh`, `phone-voice.cjs` and
+`tools/remote-smoke/linux.sh`; the Windows UI smoke run with screenshots.
+
+**Not verified**: a real phone, Windows 10, high-contrast mode.
+
 ## 2026-12-22 · Operate the whole PC from the phone
 
 **Built**

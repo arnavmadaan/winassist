@@ -6,8 +6,8 @@ scanning a QR code. No account, no app store, no server to rent.
 
 ## Using it
 
-1. On the PC: **Settings → Phone**, tick **Let my phone reach WinAssist**,
-   keep **Temporary address** (or pick a [permanent one](#permanent-address)),
+1. On the PC: **Settings → Phone**, turn on **Let my phone reach WinAssist**,
+   keep **Temporary** (or pick a [permanent one](#permanent-address)),
    and **Save settings**. The
    status line turns to *Online at https://….trycloudflare.com* after a few
    seconds (the first time, WinAssist downloads `cloudflared`, ~55 MB).
@@ -18,15 +18,15 @@ scanning a QR code. No account, no app store, no server to rent.
    every connected phone; whichever answers first wins and the other side
    shows who answered.
 4. **Screen** shows the PC live and lets you operate it; see
-   [Operating the PC from the phone](phone-control.md). That needs **Allow
-   paired phones to control this PC**, in Settings → Phone or next to the QR
+   [Operating the PC from the phone](phone-control.md). That needs **Control
+   this PC**, in Settings → Phone or next to the QR
    code.
 5. Remove a phone in **Settings → Phone**; it is disconnected within seconds.
 
 6. **Settings** opens the phone Settings screen (see below).
 
 Options: *Same Wi-Fi only* (LAN mode, `http://<PC IP>:18765`), the port, and
-*Ask before every change requested from a phone*.
+*Ask before every change*.
 
 ## Permanent address
 
