@@ -10,10 +10,10 @@ It connects to other systems only for these things:
   server). It receives your messages and what WinAssist needs to answer them:
   results of the tools it runs, such as file names or the contents of a file
   you ask about, and, for the on-screen assistant, selected text, an outline of
-  the window, or a screenshot. Screenshots are off until you allow them in a
-  session. The provider's own privacy policy applies:
-  DeepSeek <https://www.deepseek.com/>, OpenAI <https://openai.com/policies/>,
-  Anthropic <https://www.anthropic.com/legal/privacy>.
+  the window, or a screenshot. WinAssist asks before it takes the first
+  screenshot of a session. The provider's own privacy policy applies:
+  DeepSeek <https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>,
+  OpenAI <https://openai.com/policies/>, Anthropic <https://www.anthropic.com/legal/privacy>.
 * **Update checks.** Shortly after it starts and every 12 hours, WinAssist asks
   GitHub whether there is a new version and downloads it. GitHub sees your IP
   address and nothing about you or your PC is added. Switch this off in
