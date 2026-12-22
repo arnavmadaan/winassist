@@ -11,6 +11,10 @@ pub fn alarm(a: &Alarm) {
     imp::show(title, &a.label, a.kind == AlarmKind::Alarm && !a.missed);
 }
 
+pub fn info(title: &str, body: &str) {
+    imp::show(title, body, false);
+}
+
 #[cfg(windows)]
 mod imp {
     use tauri_winrt_notification::{Duration, LoopableSound, Sound, Toast};

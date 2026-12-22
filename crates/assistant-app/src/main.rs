@@ -8,11 +8,13 @@ mod icon;
 mod instance;
 mod notify;
 mod overlay;
+mod release_ui;
 mod remote;
 mod secrets;
 #[cfg(windows)]
 mod tray;
 mod ui;
+mod updater;
 mod worker;
 
 use assistant_core::config::{Config, app_dir};
@@ -98,7 +100,7 @@ fn main() -> anyhow::Result<()> {
             let _ = autostart::sync(true); // refresh the exe path
         }
     }
-    tracing::info!(provider = ?cfg.provider.kind, model = %cfg.provider.model, "starting WinAssist");
+    tracing::info!(provider = ?cfg.provider.kind, model = %cfg.provider.model, version = updater::VERSION, "starting WinAssist");
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -115,6 +117,8 @@ fn main() -> anyhow::Result<()> {
     remote.apply(&cfg.remote, &cfg.provider.model);
     remote.set_tools(&registry);
     remote.set_config(&cfg, None);
+    let updates = updater::Updater::new(&data_dir, cfg.updates.automatic);
+    rt.spawn(updates.clone().run());
     // Debug builds only: write a pairing link to a file so automated tests can
     // pair a headless browser without clicking the QR dialog.
     #[cfg(debug_assertions)]
@@ -162,6 +166,8 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             let c = cc.egui_ctx.clone();
+            let u = cc.egui_ctx.clone();
+            updates.on_change(move || u.request_repaint());
             show_guard.on_show(move || tray_show(&c));
             let (ui_tx, ui_rx) = std::sync::mpsc::channel();
             let sink = worker::UiSink::new(ui_tx, cc.egui_ctx.clone(), remote.hub.clone());
@@ -200,6 +206,7 @@ fn main() -> anyhow::Result<()> {
                 registry,
                 quitting,
                 remote,
+                updates,
                 default_target,
             );
             if background {

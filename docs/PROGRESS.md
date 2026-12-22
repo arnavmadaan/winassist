@@ -1,5 +1,20 @@
 # Progress log
 
+## 2026-12-22 · Release groundwork: permanent address, updates, signing
+
+**Built**
+- Permanent phone address: Tailscale Funnel (free) or a Cloudflare named tunnel
+  (own domain), with step-by-step hints in Settings (ADR-042).
+- Auto-update: signed feed, background download, *Restart to update* (ADR-043).
+- Release workflow that prepares draft releases, pluggable code signing, icon
+  and version details in the exe, MIT licence file (ADR-044). See
+  [features/releases.md](features/releases.md).
+
+**Fixed**
+- The desktop Settings window didn't scroll, so at the default size the phone
+  options and *Save settings* were out of reach.
+- `cloudflared` could outlive a killed WinAssist; it now ends with it.
+
 ## 2026-12-17 · Week 4: streaming, single instance, start at login, installer (PR #4)
 
 **Built**
