@@ -5,6 +5,8 @@
 //!   `https://….trycloudflare.com` address with no account. Cloudflare only
 //!   ever sees ciphertext (see `crypto`), but it does serve the phone app's
 //!   HTML/JS over its TLS.
+//! * [`crate::permanent`]: addresses that survive a restart (Tailscale Funnel or
+//!   a Cloudflare named tunnel).
 //! * [`TunnelKind::Lan`]: bind to the local network, `http://192.168.x.y:PORT`.
 //!   For testing, or when the phone is on the same Wi-Fi.
 
@@ -30,6 +32,11 @@ pub enum TunnelState {
     Starting(String),
     Online(String),
     Failed(String),
+    /// Waiting for the user to do something, with a page to open if there is one.
+    NeedsAction {
+        text: String,
+        url: Option<String>,
+    },
 }
 
 impl TunnelState {
@@ -114,7 +121,7 @@ pub async fn ensure_cloudflared(bin_dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(local)
 }
 
-fn which(exe: &str) -> Option<PathBuf> {
+pub(crate) fn which(exe: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| {
         std::env::split_paths(&p)
             .map(|d| d.join(exe))
@@ -137,16 +144,30 @@ impl Drop for Tunnel {
 }
 
 impl Tunnel {
+    pub(crate) fn running(
+        state: watch::Receiver<TunnelState>,
+        task: tokio::task::JoinHandle<()>,
+    ) -> Self {
+        Self {
+            state,
+            _task: Some(task),
+        }
+    }
+
+    /// A state that won't change until the settings do.
+    pub(crate) fn fixed(state: TunnelState) -> Self {
+        Self {
+            state: watch::channel(state).1,
+            _task: None,
+        }
+    }
+
     pub fn lan(port: u16) -> Self {
         let url = match lan_ip() {
             Some(ip) => TunnelState::Online(format!("http://{ip}:{port}")),
             None => TunnelState::Failed("no local network address found".into()),
         };
-        let (_tx, rx) = watch::channel(url);
-        Self {
-            state: rx,
-            _task: None,
-        }
+        Self::fixed(url)
     }
 
     /// Start (and keep restarting) a Cloudflare quick tunnel to `port`.
@@ -174,10 +195,7 @@ impl Tunnel {
                 backoff = (backoff * 2).min(60);
             }
         });
-        Self {
-            state: rx,
-            _task: Some(task),
-        }
+        Self::running(rx, task)
     }
 }
 
@@ -200,6 +218,7 @@ async fn run_cloudflared(
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = cmd.spawn()?;
+    crate::job::tie_to_this_process(&child);
     let stderr = child.stderr.take().expect("piped");
     let mut lines = BufReader::new(stderr).lines();
     let mut last = String::new();
@@ -217,7 +236,7 @@ async fn run_cloudflared(
             }
             let tx = tx.clone();
             ready = Some(tokio::spawn(async move {
-                wait_until_live(&url).await;
+                wait_until_live(&url, std::time::Duration::from_secs(120)).await;
                 let _ = tx.send(TunnelState::Online(url));
             }));
         } else if line.contains("ERR") {
@@ -231,43 +250,54 @@ async fn run_cloudflared(
     anyhow::bail!("cloudflared exited ({status}): {last}")
 }
 
-/// Wait (up to ~2 minutes) until a fresh quick-tunnel address resolves and
-/// serves the phone app. DNS is checked over HTTPS at Cloudflare first, so
+/// Wait (up to `limit`) until an address resolves and serves the phone app;
+/// says whether it did. DNS is checked over HTTPS at Cloudflare first, so
 /// this PC's resolver never caches a "no such name" answer for it.
-async fn wait_until_live(url: &str) {
+pub(crate) async fn wait_until_live(url: &str, limit: std::time::Duration) -> bool {
     let Some(host) = url.strip_prefix("https://") else {
-        return;
+        return false;
     };
+    let host = host.split(':').next().unwrap_or(host);
     let Ok(client) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
     else {
-        return;
+        return false;
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let deadline = tokio::time::Instant::now() + limit;
     let mut resolved = false;
     while tokio::time::Instant::now() < deadline {
         if !resolved {
             resolved = doh_has_answer(&client, host).await;
         }
-        if resolved
-            && client
-                .get(format!("{url}/manifest.webmanifest"))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success())
-        {
+        if resolved && serves_winassist(&client, url).await {
             tracing::info!("tunnel address is live");
-            return;
+            return true;
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-    tracing::warn!("tunnel address did not answer in time; showing it anyway");
+    tracing::warn!("tunnel address did not answer in time");
+    false
+}
+
+/// Does `url` lead to a WinAssist phone app (and not, say, a parked page)?
+async fn serves_winassist(client: &reqwest::Client, url: &str) -> bool {
+    let Ok(r) = client
+        .get(format!("{url}/manifest.webmanifest"))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    r.status().is_success()
+        && r.json::<serde_json::Value>()
+            .await
+            .is_ok_and(|v| v["name"] == "WinAssist")
 }
 
 async fn doh_has_answer(client: &reqwest::Client, host: &str) -> bool {
     let Ok(r) = client
-        // `host` was validated by parse_quick_tunnel_url (a-z, 0-9, '-', '.').
+        // `host` was validated by the caller (a-z, 0-9, '-', '.').
         .get(format!(
             "https://cloudflare-dns.com/dns-query?name={host}&type=A"
         ))

@@ -1,0 +1,98 @@
+# Release: run by hand (Actions > Release > Run workflow) or by pushing a v*
+# tag. It builds the version in Cargo.toml and prepares a DRAFT release; nothing
+# is public until someone presses "Publish release" on GitHub.
+# On pull requests it only runs the update and signing test.
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-test:
+    runs-on: windows-latest
+    permissions:
+      contents: write # screenshots branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # CI VMs have no GPU and only OpenGL 1.1; use Mesa's software renderer.
+      - name: Mesa llvmpipe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          New-Item -ItemType Directory -Force target\release | Out-Null
+          foreach ($d in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+            if (Test-Path "mesa\x64\$d") { Copy-Item "mesa\x64\$d" target\release\ }
+          }
+      - name: Update from 0.1.0 to 0.1.1, signed
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/update-smoke/run.ps1
+      - name: Publish screenshots to a branch
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          [ -d screenshots/update ] || exit 0
+          BR="ui-screenshots-update-$(echo "$GITHUB_HEAD_REF" | tr '/' '-')"
+          cd screenshots/update
+          printf '# Update test\n\nRun %s\n\n| check | pass |\n|---|---|\n' "$GITHUB_RUN_ID" > README.md
+          cat results.md >> README.md 2>/dev/null || true
+          for f in *.png; do [ -f "$f" ] && printf '\n![%s](%s)\n' "$f" "$f" >> README.md; done
+          git init -q -b "$BR" && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Update test for $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$BR"
+
+  draft:
+    if: github.event_name != 'pull_request'
+    needs: update-test
+    runs-on: windows-latest
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # No build cache here: release files are always built from scratch.
+      - name: Read the version
+        id: v
+        shell: bash
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $V in Cargo.toml"; exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release --locked -p assistant-app
+      - run: cargo build --release --locked -p assistant-update --bin update-tool
+      - name: Package
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          WINASSIST_UPDATE_KEY: ${{ secrets.WINASSIST_UPDATE_KEY }}
+          WINASSIST_SIGN_COMMAND: ${{ secrets.WINASSIST_SIGN_COMMAND }}
+        run: |
+          if ($env:WINASSIST_UPDATE_KEY) {
+            target\release\update-tool.exe check-key crates\assistant-update\update-key.pub
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          } else { Write-Host "::warning::WINASSIST_UPDATE_KEY is not set, so this release can't be offered as an update" }
+          if (-not $env:WINASSIST_SIGN_COMMAND) { Write-Host "::warning::The installer is not code-signed; Windows will warn about it" }
+          ./tools/release/package.ps1 -Version $env:VERSION -Out dist -BaseUrl "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSION"
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "WinAssist $VERSION" --generate-notes

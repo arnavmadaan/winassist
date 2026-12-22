@@ -183,7 +183,7 @@
     $("cfgTray").checked = c.close_to_tray;
     $("cfgLogin").checked = !!c.start_at_login;
     const r = c.remote;
-    $("cfgRemote").textContent = `${r.transport === "lan" ? "Same Wi-Fi only" : "From anywhere (Cloudflare)"} · mouse and keyboard control ${r.allow_control ? "allowed" : "off"} · ${r.confirm_all_from_phone ? "asks before every change from a phone" : "asks before risky changes"}`;
+    $("cfgRemote").textContent = `${{ lan: "Same Wi-Fi only", tailscale: "Permanent address (Tailscale)", cloudflare_named: "Permanent address (your domain)" }[r.transport] || "From anywhere (temporary address)"} · mouse and keyboard control ${r.allow_control ? "allowed" : "off"} · ${r.confirm_all_from_phone ? "asks before every change from a phone" : "asks before risky changes"}`;
     $("cfgStatus").textContent = by ? "Changed on " + by + "." : "";
   }
   function fillModels(kind) {

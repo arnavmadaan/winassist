@@ -7,7 +7,9 @@
 
 pub mod crypto;
 pub mod hub;
+mod job;
 pub mod pairing;
+pub mod permanent;
 pub mod protocol;
 pub mod server;
 pub mod settings;

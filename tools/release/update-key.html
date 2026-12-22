@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>WinAssist update key</title>
+<style>
+  body { font: 16px/1.5 system-ui; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; color-scheme: light dark }
+  input { width: 100%; font: 14px monospace; padding: .5rem; box-sizing: border-box }
+  button { font: inherit; padding: .4rem .9rem } li { margin: 1rem 0 }
+</style>
+<h1>WinAssist update key</h1>
+<p>This key proves that an update really comes from you. It is made here in your browser and this page can't send it anywhere.</p>
+<p><button id="make">Make a key</button> <span id="err"></span></p>
+<ol id="steps" hidden>
+  <li><b>Private key: keep it secret.</b> Save it in your password manager, because GitHub won't show it again and installed copies only accept updates made with it.
+    <input id="priv" readonly> <button data-copy="priv">Copy</button></li>
+  <li>Open <a href="https://github.com/arnavmadaan/winassist/settings/secrets/actions/new" target="_blank" rel="noreferrer">New repository secret</a>, name it <code>WINASSIST_UPDATE_KEY</code>, paste the private key and save.</li>
+  <li><b>Public key: safe to share.</b> It goes into <code>crates/assistant-update/update-key.pub</code>; send it to Claude in the project chat.
+    <input id="pub" readonly> <button data-copy="pub">Copy</button></li>
+</ol>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const std = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); return s + "=".repeat((4 - s.length % 4) % 4); };
+  $("make").addEventListener("click", async () => {
+    try {
+      const k = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+      const jwk = await crypto.subtle.exportKey("jwk", k.privateKey);
+      $("priv").value = std(jwk.d); $("pub").value = std(jwk.x);
+      $("steps").hidden = false; $("make").disabled = true;
+    } catch (e) { $("err").textContent = "This browser can't make the key. Use a current Chrome, Edge or Firefox. (" + e.message + ")"; }
+  });
+  for (const b of document.querySelectorAll("[data-copy]")) b.addEventListener("click", () => { $(b.dataset.copy).select(); document.execCommand("copy"); });
+</script>

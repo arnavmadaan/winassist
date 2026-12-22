@@ -23,6 +23,28 @@ the "Phone access" step of the Windows UI smoke run (Notepad).
 
 **Not verified**: a real phone, two real monitors, live models.
 
+## 2026-12-22 · Release groundwork: permanent address, updates, signing
+
+**Built**
+- Permanent phone address: Tailscale Funnel (free) or a Cloudflare named tunnel
+  (own domain), with step-by-step hints in Settings (ADR-045).
+- Auto-update: signed feed, background download, *Restart to update* (ADR-046).
+- Release workflow that prepares draft releases, pluggable code signing, icon
+  and version details in the exe, MIT licence file (ADR-047). See
+  [features/releases.md](features/releases.md).
+
+**Fixed**
+- The desktop Settings window didn't scroll, so at the default size the phone
+  options and *Save settings* were out of reach.
+- `cloudflared` could outlive a killed WinAssist; it now ends with it.
+
+**Verified on `windows-latest`** (`tools/update-smoke/run.ps1`): signed 0.1.0
+installed, an update signed with another key refused, then updated to 0.1.1 by
+clicking *Restart to update*, with settings kept.
+
+**Not verified:** permanent addresses with real Tailscale and Cloudflare
+accounts.
+
 ## 2026-12-22 · Everything-works pass
 
 **Fixed: model providers**

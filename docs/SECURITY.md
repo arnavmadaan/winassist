@@ -31,6 +31,11 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Photo uploads | Decoded and re-encoded on the PC (EXIF/location stripped), size-capped (6 MB), stored only in WinAssist's own wallpapers folder (newest 10 kept); only that folder, not the rest of the data folder, is usable as a wallpaper source. |
 | Phone app injection | Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY`, `no-referrer`; all dynamic text is inserted with `textContent`. |
 | Malicious `cloudflared` download | Pinned version and SHA-256; a mismatch is refused. A user-installed `cloudflared` on PATH is used as is. |
+| Fake update | The app has an Ed25519 public key built in and ignores any update whose `latest.json` isn't signed with the matching private key; the installer must match the signed size and SHA-256, checked after download and again right before it runs. Only newer versions are accepted, so an old one can't be replayed. The address is fixed at build time and must be https. |
+| Leaked update key | The private key exists only as a GitHub Actions secret and in the owner's password manager. Whoever has it and can publish a release could ship an update, so guard both. |
+| Cloudflare tunnel token theft | Stored in Credential Manager, never in config, logs or the command line. It only routes traffic; messages stay end-to-end encrypted. |
+| Leftover public address after a crash | The tunnel programs are in a kill-on-close job object and end with WinAssist. |
+| Links from the Tailscale program | Only `https://login.tailscale.com/` links are offered in Settings. |
 | Malformed model output | Arguments are deserialised into typed structs; invalid JSON or schema mismatches become error results the model sees, never partial execution. |
 
 ## On-screen assistant
@@ -78,5 +83,9 @@ everything on screen is treated as untrusted input. Design: [features/sky.md](fe
   with secrets (e.g. `.env`) are readable if you allow their folder. Consider
   narrowing allowed folders.
 * The installer and exe are not code-signed yet; SmartScreen warns on first
-  run and users can't verify the publisher. Download only from the repo's
+  run and users can't verify the publisher. The release scripts can sign as
+  soon as there is a certificate, see
+  [features/releases.md](features/releases.md). Download only from the repo's
   CI artifacts or releases.
+* An update check tells GitHub this PC's IP address, like opening the releases
+  page would. Nothing else is sent, and it can be switched off in Settings.
