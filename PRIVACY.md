@@ -1,0 +1,32 @@
+# WinAssist privacy
+
+WinAssist has no accounts, no analytics and no server of its own. Its
+settings, alarms and log stay on your PC, and keys are kept in Windows
+Credential Manager.
+
+It connects to other systems only for these things:
+
+* **The AI provider you choose** (DeepSeek, OpenAI, Anthropic or your own
+  server). It receives your messages and what WinAssist needs to answer them:
+  results of the tools it runs, such as file names or the contents of a file
+  you ask about, and, for the on-screen assistant, selected text, an outline of
+  the window, or a screenshot. Screenshots are off until you allow them in a
+  session. The provider's own privacy policy applies:
+  DeepSeek <https://www.deepseek.com/>, OpenAI <https://openai.com/policies/>,
+  Anthropic <https://www.anthropic.com/legal/privacy>.
+* **Update checks.** Shortly after it starts and every 12 hours, WinAssist asks
+  GitHub whether there is a new version and downloads it. GitHub sees your IP
+  address and nothing about you or your PC is added. Switch this off in
+  Settings > Updates.
+* **Phone access**, only if you turn it on. Messages between phone and PC are
+  end-to-end encrypted; Cloudflare or Tailscale, whichever you pick, carries
+  them and sees connection details such as IP addresses. WinAssist downloads
+  Cloudflare's tunnel program from GitHub if it is needed, and checks its new
+  address through Cloudflare's DNS service.
+* **Web pages and apps you ask it to open.**
+
+Uninstalling removes the program. To also remove your settings and log, delete
+the folder %APPDATA%\WinAssist, and remove the entries that start with
+"WinAssist" in Windows Credential Manager.
+
+Questions: <https://github.com/arnavmadaan/winassist/issues>

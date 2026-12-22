@@ -39,12 +39,13 @@ and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 
-Download `WinAssist-Setup-<version>.exe` (CI artifact `winassist-installer`)
-and run it, or build from source:
+Get `WinAssist-Setup-<version>.exe` from
+[Releases](https://github.com/arnavmadaan/winassist/releases) and run it. If
+nothing is published there yet, build from source:
 
 ```powershell
 # Windows, with Rust installed (https://rustup.rs)
-git clone <repo> winassist; cd winassist
+git clone https://github.com/arnavmadaan/winassist; cd winassist
 cargo run --release -p assistant-app
 ```
 
@@ -82,10 +83,19 @@ crates/
   assistant-core/    provider-neutral LLM layer, tool registry, policy, agent loop, config (no OS code)
   assistant-tools/   tools: files, processes, alarms, Task Scheduler, system info, settings, Wi-Fi, Bluetooth (+ examples/cli.rs, examples/tool.rs)
   assistant-remote/  phone remote: pairing, NaCl-encrypted WebSocket, embedded PWA, screen streaming, tunnels
+  assistant-screen/  on-screen assistant: reads and controls app windows
+  assistant-update/  signed update feed and the release signing tool
   assistant-app/     the Windows app: egui window, tray, Credential Manager, toasts
 docs/                architecture, decisions, setup, security, per-feature docs, progress log
 ```
 
+## Privacy and code signing
+
+[PRIVACY.md](PRIVACY.md) lists everything WinAssist connects to and how to turn
+it off. Releases are built by GitHub Actions from this repository; how to check
+a download, and who can approve a signed release, is in the
+[code signing policy](docs/CODE-SIGNING-POLICY.md).
+
 ## License
 
-MIT
+[MIT](LICENSE)

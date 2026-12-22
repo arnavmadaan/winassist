@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-22 · Repository public: release trust
+
+- Privacy policy (shown by the installer), code signing policy and a checklist
+  for free signing through SignPath Foundation.
+- Release installers get a GitHub build attestation; the release job uses
+  pinned actions.
+- Pull requests from forks no longer fail on pushing screenshots.
+
 ## 2026-12-22 · Release groundwork: permanent address, updates, signing
 
 **Built**
