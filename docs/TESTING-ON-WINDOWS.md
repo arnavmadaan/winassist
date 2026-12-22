@@ -25,7 +25,12 @@ need a real Windows 10/11 machine (or the `windows-latest` CI job):
 - [ ] Close window → hides to tray; tray click reopens; tray Quit exits
 - [ ] An approval request while hidden brings the window to the front
 - [ ] Release build has no console window; log is written to `%APPDATA%\WinAssist\winassist.log`
-- [ ] Switch provider to Claude and OpenAI with real keys; tool calls work (verify the OpenAI model id)
+- [ ] Switch provider to Claude and OpenAI with real keys; tool calls work
+
+- [ ] "Open Spotify" / "Open Calculator" (Store apps) starts them; "open blahblah" answers with an error, no Windows dialog
+- [ ] An alarm rings until Dismiss, also with Do Not Disturb on
+- [ ] Wrong password for an already saved Wi-Fi network → fails, and the saved network still connects afterwards
+- [ ] Location off (Windows 11 24H2+): "list Wi-Fi" names the setting; "connect to <saved network>" still works
 
 ## Week 2: settings tools
 

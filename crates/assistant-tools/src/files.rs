@@ -22,7 +22,11 @@ pub fn register(r: &mut ToolRegistry) {
         .register(FilesSearch);
 }
 
-const MAX_READ: usize = 200_000;
+/// Bytes of text returned by one `files_read` call. Below the agent's limit
+/// for a tool result, so the model always sees the whole piece it asked for.
+const READ_CHUNK: usize = 16_000;
+/// Largest file `files_read` opens.
+const MAX_FILE: u64 = 20_000_000;
 
 fn ok(risk: Risk, summary: String) -> Result<Assessment, ToolError> {
     Ok(Assessment { risk, summary })
@@ -70,14 +74,9 @@ impl TypedTool for FilesList {
         let matcher = a.pattern.as_deref().map(glob).transpose()?;
         let limit = a.limit.unwrap_or(200).min(2000);
         let mut entries = vec![];
-        let mut total = 0usize;
         for e in std::fs::read_dir(&dir).map_err(|e| io(e, &dir))?.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if matcher.as_ref().is_some_and(|m| !m.is_match(&name)) {
-                continue;
-            }
-            total += 1;
-            if entries.len() >= limit {
                 continue;
             }
             let meta = e.metadata().ok();
@@ -93,6 +92,9 @@ impl TypedTool for FilesList {
             (a["type"] != "folder", a["name"].as_str())
                 .cmp(&(b["type"] != "folder", b["name"].as_str()))
         });
+        // Sort first, so a long folder is cut at the end and not at random.
+        let total = entries.len();
+        entries.truncate(limit);
         Ok(json!({"path": dir, "total": total, "entries": entries}))
     }
 }
@@ -111,6 +113,38 @@ fn glob(p: &str) -> Result<globset::GlobMatcher, ToolError> {
 pub struct ReadArgs {
     /// File to read (text files only).
     pub path: String,
+    /// Where to continue in a long file: the `next_offset` of the previous call.
+    #[serde(default)]
+    pub offset: usize,
+}
+
+/// Decode a text file: UTF-8, or UTF-16 with a byte-order mark (older Notepad
+/// and PowerShell files). `None` for binary files.
+fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let u: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| unit(*c)).collect();
+        String::from_utf16_lossy(&u)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => Some(utf16(rest, u16::from_le_bytes)),
+        [0xFE, 0xFF, rest @ ..] => Some(utf16(rest, u16::from_be_bytes)),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => Some(String::from_utf8_lossy(rest).into_owned()),
+        b if b.contains(&0) => None,
+        b => Some(String::from_utf8_lossy(b).into_owned()),
+    }
+}
+
+/// The piece of `text` starting at byte `offset`, and where the next one starts.
+fn text_chunk(text: &str, offset: usize) -> (&str, Option<usize>) {
+    let mut start = offset.min(text.len());
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let mut end = (start + READ_CHUNK).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[start..end], (end < text.len()).then_some(end))
 }
 
 pub struct FilesRead;
@@ -118,7 +152,7 @@ pub struct FilesRead;
 impl TypedTool for FilesRead {
     type Args = ReadArgs;
     const NAME: &'static str = "files_read";
-    const DESCRIPTION: &'static str = "Read a text file (up to 200 KB). Binary files are refused.";
+    const DESCRIPTION: &'static str = "Read a text file. Long files come in pieces: call again with offset = next_offset for more. Binary files are refused.";
     fn assess(&self, a: &ReadArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
         ok(
             Risk::Safe,
@@ -127,17 +161,24 @@ impl TypedTool for FilesRead {
     }
     async fn run(&self, a: ReadArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
         let p = resolve_allowed(&a.path, ctx)?;
-        let bytes = tokio::fs::read(&p).await.map_err(|e| io(e, &p))?;
-        let truncated = bytes.len() > MAX_READ;
-        let slice = &bytes[..bytes.len().min(MAX_READ)];
-        if slice.contains(&0) {
-            return Err(ToolError::InvalidArgs(
-                "this looks like a binary file".into(),
-            ));
+        let size = tokio::fs::metadata(&p).await.map_err(|e| io(e, &p))?.len();
+        if size > MAX_FILE {
+            return Err(ToolError::InvalidArgs(format!(
+                "{} is too big to read ({} MB)",
+                p.display(),
+                size / 1_000_000
+            )));
         }
-        Ok(
-            json!({"path": p, "content": String::from_utf8_lossy(slice), "truncated": truncated, "size": bytes.len()}),
-        )
+        let bytes = tokio::fs::read(&p).await.map_err(|e| io(e, &p))?;
+        let text = decode_text(&bytes)
+            .ok_or_else(|| ToolError::InvalidArgs("this looks like a binary file".into()))?;
+        let (content, next) = text_chunk(&text, a.offset);
+        let mut out = json!({"path": p, "content": content, "size": size});
+        if let Some(n) = next {
+            out["next_offset"] = json!(n);
+            out["total"] = json!(text.len());
+        }
+        Ok(out)
     }
 }
 
@@ -280,6 +321,11 @@ fn move_target(
                 .ok_or_else(|| ToolError::InvalidArgs("source has no name".into()))?,
         );
     }
+    if to != from && to.starts_with(&from) {
+        return Err(ToolError::InvalidArgs(
+            "a folder can't be moved or copied into itself".into(),
+        ));
+    }
     if to.exists() {
         return Err(ToolError::InvalidArgs(format!(
             "{} already exists; choose another name",
@@ -319,8 +365,12 @@ impl TypedTool for FilesMove {
             if copy {
                 copy_recursive(&f, &t)
             } else {
-                // rename fails across drives; fall back to copy + delete.
-                std::fs::rename(&f, &t).or_else(|_| {
+                // Only a move to another drive needs copy + delete. Doing that
+                // for other errors (a file in use) would leave two copies.
+                std::fs::rename(&f, &t).or_else(|e| {
+                    if e.kind() != std::io::ErrorKind::CrossesDevices {
+                        return Err(e);
+                    }
                     copy_recursive(&f, &t)?;
                     if f.is_dir() {
                         std::fs::remove_dir_all(&f)
@@ -411,6 +461,18 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
 }
 
+/// OneDrive "online-only" file: reading it would download it.
+#[cfg(windows)]
+fn online_only(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    m.file_attributes() & RECALL_ON_DATA_ACCESS != 0
+}
+#[cfg(not(windows))]
+fn online_only(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 pub struct FilesSearch;
 #[async_trait]
 impl TypedTool for FilesSearch {
@@ -468,17 +530,11 @@ impl TypedTool for FilesSearch {
                     continue;
                 }
                 if let Some(n) = &needle {
-                    if meta.len() > 2_000_000 {
+                    if meta.len() > 2_000_000 || online_only(&meta) {
                         continue;
                     }
-                    let Ok(bytes) = std::fs::read(e.path()) else {
-                        continue;
-                    };
-                    if bytes.contains(&0)
-                        || !String::from_utf8_lossy(&bytes)
-                            .to_lowercase()
-                            .contains(n.as_str())
-                    {
+                    let text = std::fs::read(e.path()).ok().and_then(|b| decode_text(&b));
+                    if !text.is_some_and(|t| t.to_lowercase().contains(n.as_str())) {
                         continue;
                     }
                 }
@@ -578,6 +634,64 @@ mod tests {
             .await
             .unwrap();
         assert!(dest.join("todo.txt").exists() && !f.exists());
+    }
+
+    #[tokio::test]
+    async fn long_and_utf16_files_can_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = ctx(tmp.path());
+        let read = async |name: &str, offset| {
+            let path = tmp.path().join(name).to_string_lossy().into();
+            FilesRead.run(ReadArgs { path, offset }, &c).await
+        };
+        let long = "héllo wörld\n".repeat(4000);
+        std::fs::write(tmp.path().join("long.txt"), &long).unwrap();
+        let (mut got, mut at) = (String::new(), Some(0));
+        while let Some(o) = at {
+            let v = read("long.txt", o).await.unwrap();
+            assert!(v.to_string().len() < 24_000, "fits in one tool result");
+            got += v["content"].as_str().unwrap();
+            at = v["next_offset"].as_u64().map(|n| n as usize);
+        }
+        assert_eq!(got, long);
+
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend("Grüße".encode_utf16().flat_map(u16::to_le_bytes));
+        std::fs::write(tmp.path().join("notepad.txt"), utf16).unwrap();
+        assert_eq!(read("notepad.txt", 0).await.unwrap()["content"], "Grüße");
+        std::fs::write(tmp.path().join("app.bin"), [1u8, 0, 2]).unwrap();
+        assert!(read("app.bin", 0).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn long_folders_are_cut_after_sorting() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in (0..30).rev() {
+            std::fs::write(tmp.path().join(format!("f{i:02}")), "").unwrap();
+        }
+        let a = ListArgs {
+            path: tmp.path().to_string_lossy().into(),
+            pattern: None,
+            limit: Some(2),
+        };
+        let v = FilesList.run(a, &ctx(tmp.path())).await.unwrap();
+        assert_eq!(v["total"], 30);
+        assert_eq!(v["entries"][1]["name"], "f01");
+    }
+
+    #[test]
+    fn a_folder_cannot_go_into_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().join("a");
+        std::fs::create_dir(&d).unwrap();
+        for copy in [true, false] {
+            let a = MoveArgs {
+                from: d.to_string_lossy().into(),
+                to: d.join("b").to_string_lossy().into(),
+                copy,
+            };
+            assert!(FilesMove.assess(&a, &ctx(tmp.path())).is_err());
+        }
     }
 
     #[test]
