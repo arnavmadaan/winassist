@@ -146,9 +146,15 @@
     const add = (d, nearby) => {
       const row = document.createElement("div"); row.className = "item";
       const t = document.createElement("span"); t.textContent = `${d.name}${d.connected ? " · connected" : ""}${nearby ? " · nearby" : ""}`;
-      const b = document.createElement("button"); b.textContent = nearby ? "Pair" : "Remove";
-      b.onclick = () => run(nearby ? "bluetooth_pair" : "bluetooth_unpair", { device: d.id }, "bt", (ok, out) => { stat("bt", ok ? "Done" : errText(out), ok ? "ok" : "bad"); if (ok) run("bluetooth_list", {}, null, (k, x) => { if (k) showBt(x); }); });
-      row.append(t, b); box.appendChild(row);
+      const button = (label, tool) => {
+      const b = document.createElement("button"); b.textContent = label;
+      b.onclick = () => run(tool, { device: d.id }, "bt", (ok, out) => { stat("bt", ok ? "Done" : errText(out), ok ? "ok" : "bad"); if (ok) run("bluetooth_list", {}, null, (k, x) => { if (k) showBt(x); }); });
+      return b;
+      };
+      row.append(t);
+      // Classic Bluetooth only: LE mice and keyboards reconnect by themselves.
+      if (!nearby && d.kind === "bluetooth") row.append(d.connected ? button("Disconnect", "bluetooth_disconnect") : button("Connect", "bluetooth_connect"));
+      row.append(nearby ? button("Pair", "bluetooth_pair") : button("Remove", "bluetooth_unpair")); box.appendChild(row);
     };
     for (const d of o.paired || []) add(d, false);
     for (const d of o.nearby || []) if (!d.paired) add(d, true);

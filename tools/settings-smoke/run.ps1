@@ -81,6 +81,7 @@ Check "volume out of range rejected" "volume_set" '{"level":150}' "reject" $null
 Check "brightness read" "brightness_get" '{}' "either" $null
 Check "wifi list" "wifi_list" '{"scan":false}' "either" $null
 Check "bluetooth list" "bluetooth_list" '{}' "either" $null
+Check "bluetooth connect without the device" "bluetooth_connect" '{"device":"no such headphones"}' "either" { param($r) "should have failed" }
 Check "bluetooth radio" "radio_set" '{"radio":"bluetooth","on":true}' "either" $null
 Check "settings page" "settings_open" '{"page":"display"}' "ok" $null
 Shot "03-settings-app"

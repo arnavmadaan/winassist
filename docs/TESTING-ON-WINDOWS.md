@@ -48,6 +48,7 @@ Needs a real PC:
 - [ ] "Disconnect Wi-Fi" asks first
 - [ ] "Turn Bluetooth off/on" → Action Center toggle follows
 - [ ] "List my Bluetooth devices" shows paired headphones/mouse and which are connected
+- [ ] "Disconnect my <headphones>", then "connect my <headphones>" → sound moves off and back to them; with them switched off, a clear error after about 15 s
 - [ ] Put headphones in pairing mode → "pair my <name>" works; a keyboard (PIN) is sent to Settings
 - [ ] "Remove <device>" asks first and the device disappears from Settings
 - [ ] "Accent red on the taskbar" in light mode → tool notes dark mode is needed
