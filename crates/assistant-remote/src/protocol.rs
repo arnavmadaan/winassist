@@ -73,6 +73,8 @@ pub const PHONE_TOOLS: &[&str] = &[
     "wifi_connect",
     "wifi_disconnect",
     "bluetooth_list",
+    "bluetooth_connect",
+    "bluetooth_disconnect",
     "bluetooth_pair",
     "bluetooth_unpair",
     "radio_set",

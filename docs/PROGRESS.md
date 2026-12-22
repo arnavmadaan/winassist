@@ -50,8 +50,9 @@ accounts.
 **Not verified:** a real API key with any provider; the Wi-Fi changes, alarm
 sound and other hardware features on a real PC.
 
-**Known gap:** no tool connects or disconnects an already paired Bluetooth
-device; only pairing, removing and the radio switch exist.
+**Added: Bluetooth switching.** `bluetooth_connect` and `bluetooth_disconnect`
+for paired headphones and speakers, in chat and on the phone's Settings screen
+(ADR-054). Not tested with a real device: no test machine has Bluetooth.
 
 ## 2026-12-17 · Week 4: streaming, single instance, start at login, installer (PR #4)
 
