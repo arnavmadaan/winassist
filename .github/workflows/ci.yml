@@ -42,6 +42,11 @@ jobs:
           for i in $(seq 1 30); do grep -q PAIR_URL demo.log && break; sleep 1; done
           cd tools/remote-smoke && npm install --no-audit --no-fund playwright@1 && npx playwright install --with-deps chromium
           node phone.cjs "$(grep PAIR_URL ../../demo.log | cut -d= -f2-)" ../../screenshots/phone
+          cd ../..
+          ./target/debug/examples/demo 18703 > demo2.log 2>&1 &
+          for i in $(seq 1 30); do grep -q PAIR_URL demo2.log && break; sleep 1; done
+          cd tools/remote-smoke
+          node gestures.cjs "$(grep PAIR_URL ../../demo2.log | cut -d= -f2-)" ../../demo2.log ../../screenshots/phone/gestures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

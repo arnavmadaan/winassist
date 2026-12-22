@@ -827,6 +827,11 @@ pub struct ScreenSession {
     pub screenshots_disabled: bool,
     /// Executables never read or controlled (`*` wildcards allowed).
     pub blocked_apps: Vec<String>,
+    /// Chat and phone tasks: reading tools look at whatever window is in front
+    /// now (apps open and close during a task). Actions still go to the window
+    /// that was read last. Overlay sessions stay on the window they were
+    /// summoned over.
+    pub follow_foreground: bool,
 }
 
 impl ScreenSession {
@@ -859,6 +864,10 @@ impl ScreenSession {
     }
     pub fn approve_pixels(&self) {
         self.pixel_approved.store(true, Ordering::SeqCst)
+    }
+    /// A new task starts: an "ask once per task" approval no longer counts.
+    pub fn begin_task(&self) {
+        self.pixel_approved.store(false, Ordering::SeqCst)
     }
     /// Is this window's app on the blocked list?
     pub fn is_blocked(&self, w: &TargetWindow) -> bool {

@@ -13,7 +13,7 @@ use assistant_core::tools::ToolContext;
 use assistant_core::{Agent, AgentEvent, Confirmer, ToolRegistry};
 use assistant_remote::hub::Hub;
 use assistant_remote::protocol::{PHONE_TOOLS, PcMsg};
-use assistant_screen::prompt::{Chips, OVERLAY_ADDENDUM, context_block};
+use assistant_screen::prompt::{CONTROL_ADDENDUM, Chips, OVERLAY_ADDENDUM, context_block};
 use assistant_screen::quick::{self, QuickAction};
 use assistant_tools::alarms::Alarm;
 use async_trait::async_trait;
@@ -36,6 +36,8 @@ pub enum Command {
         args: serde_json::Value,
         device: String,
     },
+    /// The Sky panel on a phone (see `phone_sky.rs`).
+    PhoneSky(crate::phone_sky::Request),
     /// Hotkey pressed over `hwnd`: capture context and start a fresh overlay session.
     OverlaySummon {
         hwnd: u64,
@@ -69,9 +71,14 @@ pub enum Command {
 pub enum UiEvent {
     Agent(AgentEvent),
     /// A chat approval request (also shown on phones); answer it through
-    /// `Hub::approvals` with this id.
-    Confirm(ConfirmRequest, u64),
-    /// An overlay approval request; it stays on the desktop overlay.
+    /// `Hub::approvals` with this id. `raise`: bring the window to the front.
+    Confirm {
+        req: ConfirmRequest,
+        id: u64,
+        raise: bool,
+    },
+    /// An overlay approval request, shown in the overlay (and on phones). The
+    /// channel closes when a phone answered first.
     OverlayConfirm(ConfirmRequest, oneshot::Sender<bool>),
     AlarmFired(Alarm),
     Overlay(OverlayEvent),
@@ -123,7 +130,7 @@ pub enum OverlayEvent {
 pub struct UiSink {
     tx: std::sync::mpsc::Sender<UiEvent>,
     ctx: eframe::egui::Context,
-    hub: Arc<Hub>,
+    pub hub: Arc<Hub>,
 }
 
 impl UiSink {
@@ -157,26 +164,61 @@ impl UiSink {
 
 /// Chat approval requests go to the desktop dialog and every connected phone;
 /// the first answer wins.
-struct HubConfirmer(UiSink);
+struct HubConfirmer {
+    sink: UiSink,
+    /// The request came from a phone and may be operating another app: don't
+    /// put the WinAssist window over that app while a phone can answer.
+    from_phone: bool,
+}
 
-/// Overlay approval requests are answered in the overlay itself.
+/// Overlay approval requests are answered in the overlay or on a phone.
 struct OverlayConfirmer(UiSink);
+
+/// Withdraws an approval request from the phones if the task that asked is
+/// stopped before anyone answers.
+struct Withdraw<'a>(&'a Hub, u64);
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        if let Some(m) = self.0.approvals.resolve(self.1, false, "Desktop") {
+            self.0.publish(m);
+        }
+    }
+}
 
 #[async_trait]
 impl Confirmer for OverlayConfirmer {
     async fn confirm(&self, req: ConfirmRequest) -> bool {
-        let (tx, rx) = oneshot::channel();
+        let hub = &self.0.hub;
+        let (id, msg, mut phone) = hub.approvals.request(req.clone());
+        let _withdraw = Withdraw(hub, id);
+        hub.publish(msg);
+        let (tx, desktop) = oneshot::channel();
         self.0.send(UiEvent::OverlayConfirm(req, tx));
-        rx.await.unwrap_or(false)
+        tokio::select! {
+            r = desktop => {
+                let ok = r.unwrap_or(false);
+                match hub.approvals.resolve(id, ok, "Desktop") {
+                    Some(m) => {
+                        hub.publish(m);
+                        ok
+                    }
+                    // A phone was a moment faster; its answer was announced.
+                    None => phone.await.unwrap_or(false),
+                }
+            }
+            r = &mut phone => r.unwrap_or(false),
+        }
     }
 }
 
 #[async_trait]
 impl Confirmer for HubConfirmer {
     async fn confirm(&self, req: ConfirmRequest) -> bool {
-        let (id, msg, rx) = self.0.hub.approvals.request(req.clone());
-        self.0.hub.publish(msg);
-        self.0.send(UiEvent::Confirm(req, id));
+        let hub = &self.sink.hub;
+        let (id, msg, rx) = hub.approvals.request(req.clone());
+        hub.publish(msg);
+        let raise = !self.from_phone || hub.phones_connected() == 0;
+        self.sink.send(UiEvent::Confirm { req, id, raise });
         rx.await.unwrap_or(false)
     }
 }
@@ -235,7 +277,11 @@ async fn run_phone_tool(
         }));
     }
     if policy.needs_confirmation(assessment.risk) {
-        let ok = HubConfirmer(sink.clone())
+        let confirmer = HubConfirmer {
+            sink: sink.clone(),
+            from_phone: false,
+        };
+        let ok = confirmer
             .confirm(ConfirmRequest {
                 tool: name.clone(),
                 summary: assessment.summary.clone(),
@@ -281,7 +327,7 @@ fn settings(cfg: &Config, reasoning: Reasoning) -> ProviderSettings {
     }
 }
 
-fn provider(cfg: &Config, reasoning: Reasoning) -> Result<Arc<dyn LlmProvider>, String> {
+pub fn provider(cfg: &Config, reasoning: Reasoning) -> Result<Arc<dyn LlmProvider>, String> {
     build_provider(settings(cfg, reasoning))
         .map(Arc::from)
         .map_err(|e| format!("{e}. Open Settings to add your key."))
@@ -309,11 +355,21 @@ pub struct Worker {
 }
 
 impl Worker {
-    fn chat_prompt(&self) -> Vec<Message> {
-        vec![Message::system(system_prompt(
-            &user_name(),
-            &self.cfg.allowed_roots,
-        ))]
+    fn chat_prompt(&self, control: bool) -> Message {
+        let base = system_prompt(&user_name(), &self.cfg.allowed_roots);
+        Message::system(if control {
+            format!("{base}{CONTROL_ADDENDUM}")
+        } else {
+            base
+        })
+    }
+
+    /// May a chat task operate apps? From a phone this needs the same
+    /// permission as moving the mouse from it, given on the PC.
+    fn chat_may_control(&self, from_phone: bool) -> bool {
+        self.screen.is_some()
+            && (self.cfg.overlay.screen_tools_in_chat
+                || (from_phone && self.cfg.remote.allow_control))
     }
 
     fn overlay_prompt(&self) -> Vec<Message> {
@@ -332,10 +388,21 @@ impl Worker {
         }
     }
 
-    fn new_session(&self, target: Option<TargetWindow>) -> Arc<ScreenSession> {
+    pub fn session(&self, target: Option<TargetWindow>) -> ScreenSession {
         let mut s = ScreenSession::new(target, self.cfg.overlay.pixel_actions, self.stop.clone());
         s.screenshots_disabled = !self.cfg.overlay.allow_screenshots;
         s.blocked_apps = self.cfg.overlay.blocked_apps.clone();
+        s
+    }
+
+    fn new_session(&self, target: Option<TargetWindow>) -> Arc<ScreenSession> {
+        Arc::new(self.session(target))
+    }
+
+    /// For the chat: works on whatever app is in front as the task goes on.
+    fn chat_screen_session(&self) -> Arc<ScreenSession> {
+        let mut s = self.session(None);
+        s.follow_foreground = true;
         Arc::new(s)
     }
 
@@ -353,11 +420,31 @@ impl Worker {
     }
 }
 
+/// What is in front on the PC, for a chat task that may operate apps, so "this
+/// page" or "the selected text" mean something.
+async fn front_app_block(screen: &dyn ScreenBackend, session: &ScreenSession) -> Option<String> {
+    session.set_selection(None);
+    let win = screen.foreground().await.ok()?;
+    if win.elevated || session.is_blocked(&win) {
+        return None;
+    }
+    let opts = CaptureOpts {
+        // Reading must not press keys in the app.
+        clipboard_fallback: false,
+        ..Default::default()
+    };
+    let bundle = screen.capture_context(win.hwnd, opts).await.ok()?;
+    session.set_target(bundle.window.clone());
+    session.set_selection(bundle.selection.clone());
+    context_block(&bundle, Chips::default())
+}
+
 pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
-    let history = Arc::new(Mutex::new(w.chat_prompt()));
+    let history = Arc::new(Mutex::new(vec![w.chat_prompt(false)]));
     let mut current: Option<tokio::task::JoinHandle<()>> = None;
     let mut ov = OverlayState::default();
     let mut chat_session: Option<Arc<ScreenSession>> = None;
+    let phone_sky = crate::phone_sky::PhoneSky::default();
 
     while let Some(cmd) = rx.recv().await {
         match cmd {
@@ -382,9 +469,12 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                         continue;
                     }
                 };
-                let screen = w.cfg.overlay.screen_tools_in_chat;
+                let screen = w.chat_may_control(from_phone);
                 if screen && chat_session.is_none() {
-                    chat_session = Some(w.new_session(None));
+                    chat_session = Some(w.chat_screen_session());
+                }
+                if let Some(s) = &chat_session {
+                    s.begin_task();
                 }
                 w.stop.store(false, Ordering::SeqCst);
                 let ctx = w.tool_ctx(chat_session.clone().filter(|_| screen), screen);
@@ -394,12 +484,35 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }
                 let mut agent = Agent::new(provider, w.registry.clone(), policy, ctx);
                 agent.tool_filter = Some(w.filter(screen));
+                if screen {
+                    // Operating an app takes a few steps per window.
+                    agent.max_steps = 40;
+                }
+                let prompt = w.chat_prompt(screen);
                 let (h, s) = (history.clone(), w.sink.clone());
                 current = Some(tokio::spawn(async move {
                     let mut h = h.lock().await;
+                    match h.first_mut() {
+                        Some(first) => *first = prompt,
+                        None => h.push(prompt),
+                    }
+                    #[cfg(windows)]
+                    let _awake = screen.then(assistant_screen::win::KeepAwake::start);
+                    let context_block = match (&agent.ctx.screen, &agent.ctx.session) {
+                        (Some(b), Some(session)) => front_app_block(b.as_ref(), session).await,
+                        _ => None,
+                    };
+                    let turn = TurnContext {
+                        context_block,
+                        images: vec![],
+                    };
                     let emit = |e: AgentEvent| s.send(UiEvent::Agent(e));
+                    let confirmer = HubConfirmer {
+                        sink: s.clone(),
+                        from_phone,
+                    };
                     if agent
-                        .run_turn(&mut h, &text, &emit, &HubConfirmer(s.clone()))
+                        .run_turn_with(&mut h, &text, turn, &emit, &confirmer)
                         .await
                         .is_err()
                     {
@@ -414,6 +527,8 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }));
             }
             Command::Stop => {
+                // Text being typed into an app checks this between characters.
+                w.stop.store(true, Ordering::SeqCst);
                 for r in w.sink.hub.approvals.deny_all("Stop") {
                     w.sink.hub.publish(r);
                 }
@@ -431,7 +546,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 if let Some(h) = current.take() {
                     h.abort();
                 }
-                *history.lock().await = w.chat_prompt();
+                *history.lock().await = vec![w.chat_prompt(false)];
                 chat_session = None;
             }
             Command::PhoneTool {
@@ -456,15 +571,10 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     device,
                 ));
             }
+            Command::PhoneSky(req) => phone_sky.handle(&w, req),
             Command::UpdateConfig(c) => {
-                let roots_changed = c.allowed_roots != w.cfg.allowed_roots;
+                // The next turn builds its system prompt from these settings.
                 w.cfg = *c;
-                if roots_changed {
-                    let mut h = history.lock().await;
-                    if let Some(first) = h.first_mut() {
-                        *first = w.chat_prompt().remove(0);
-                    }
-                }
                 chat_session = None;
             }
 
@@ -706,10 +816,12 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }
             }
             Command::OverlayClose { refocus } => {
-                if let Some(t) = ov.task.take() {
+                // Only stop what the overlay started: a chat or phone task may
+                // be operating another app.
+                if let Some(t) = ov.task.take().filter(|t| !t.is_finished()) {
+                    w.stop.store(true, Ordering::SeqCst);
                     t.abort();
                 }
-                w.stop.store(true, Ordering::SeqCst);
                 if refocus && let (Some(screen), Some(b)) = (w.screen.clone(), ov.bundle.as_ref()) {
                     let h = b.window.hwnd;
                     tokio::spawn(async move {
@@ -723,7 +835,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }
                 let mut moved = ov.history.lock().await.clone();
                 if let Some(first) = moved.first_mut() {
-                    *first = w.chat_prompt().remove(0);
+                    *first = w.chat_prompt(false);
                 }
                 *history.lock().await = moved;
                 w.sink.overlay(OverlayEvent::MovedToChat);

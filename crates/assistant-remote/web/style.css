@@ -34,10 +34,22 @@ textarea { flex:1; resize:none; background:var(--panel); color:var(--text); bord
 .hidden { display:none !important; }
 #screen { position:fixed; inset:0; background:#000; display:flex; flex-direction:column; z-index:5; padding-top:env(safe-area-inset-top); }
 .screenbar { display:flex; align-items:center; gap:10px; padding:8px; background:#0b0c10; }
-#screenWrap { flex:1; overflow:auto; touch-action:pinch-zoom pan-x pan-y; display:flex; align-items:center; justify-content:center; }
-#screenImg { max-width:100%; max-height:100%; image-rendering:auto; }
-#keys { display:flex; gap:6px; padding:8px calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) 8px; background:#0b0c10; }
-#keys input { flex:1; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:8px; font:inherit; }
+#screenWrap { flex:1; min-height:120px; overflow:hidden; touch-action:none; display:flex; align-items:center; justify-content:center; position:relative; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+#screenImg { max-width:100%; max-height:100%; transform-origin:0 0; pointer-events:none; }
+#tapDot { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border-radius:50%; border:2px solid #fff; background:#4c8dff66; pointer-events:none; }
+#tapDot.hold { background:#f5a52499; transform:scale(1.4); }
+.screenbar select { max-width:45%; } .screenbar .muted { flex:1; }
+#activity { padding:6px 12px; font-size:13px; background:#0b0c10; color:var(--muted); border-top:1px solid var(--line); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#activity.reply { color:var(--text); white-space:pre-wrap; max-height:5.8em; overflow-y:auto; }
+#activity.bad { color:var(--bad); white-space:normal; }
+.modes { display:flex; background:#0b0c10; padding:6px 8px 0; gap:6px; } .modes button { flex:1; padding:7px; }
+.toolpane { background:#0b0c10; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:8px; max-height:46vh; overflow-y:auto; }
+.toolpane .inline { flex-wrap:nowrap; }
+.toolpane input { flex:1; min-width:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:8px; font:inherit; font-size:16px; }
+#taskInput { font-size:16px; }
+.keyrow { display:flex; gap:6px; overflow-x:auto; flex-shrink:0; } .keyrow button { flex:0 0 auto; min-width:44px; min-height:40px; }
+.keyrow button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.skytext { white-space:pre-wrap; word-break:break-word; max-height:8em; overflow-y:auto; font-size:14px; flex-shrink:0; } #skyResult { background:var(--panel); border-radius:10px; padding:8px 10px; }
 #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:#333a; backdrop-filter:blur(6px); padding:8px 14px; border-radius:10px; font-size:13px; z-index:10; }
 #settings { position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column; z-index:6; padding-top:env(safe-area-inset-top); }
 .setbar { display:flex; align-items:center; gap:10px; padding:8px 10px; border-bottom:1px solid var(--line); }

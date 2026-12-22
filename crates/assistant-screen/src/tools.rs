@@ -32,6 +32,7 @@ pub const SCREEN_TOOLS: &[&str] = &[
     "screen_screenshot",
     "window_list",
     "window_focus",
+    "window_wait",
     "ui_click",
     "ui_set_text",
     "ui_toggle",
@@ -57,6 +58,7 @@ pub fn register(r: &mut ToolRegistry) {
         .register(ScreenScreenshot)
         .register(WindowList)
         .register(WindowFocus)
+        .register(WindowWait)
         .register(UiClick)
         .register(UiSetText)
         .register(UiToggle)
@@ -75,7 +77,7 @@ pub fn register(r: &mut ToolRegistry) {
 fn backend(ctx: &ToolContext) -> Result<&Arc<dyn ScreenBackend>, ToolError> {
     ctx.screen.as_ref().ok_or_else(|| {
         ToolError::Unsupported(
-            "screen tools work in the WinAssist overlay (press the hotkey over an app)".into(),
+            "screen tools work in the WinAssist overlay (press the hotkey over an app), or from a paired phone that may control this PC".into(),
         )
     })
 }
@@ -94,13 +96,7 @@ fn err(e: ScreenError) -> ToolError {
     }
 }
 
-/// The window tools act on: the overlay's target, else the foreground window.
-async fn target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
-    let b = backend(ctx)?;
-    let w = match session(ctx).and_then(|s| s.target()) {
-        Some(t) => t,
-        None => b.foreground().await.map_err(err)?,
-    };
+fn check_window(ctx: &ToolContext, w: TargetWindow) -> Result<TargetWindow, ToolError> {
     if w.elevated {
         return Err(err(ScreenError::Elevated));
     }
@@ -108,6 +104,32 @@ async fn target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
         return Err(err(ScreenError::Blocked(w.process_name.clone())));
     }
     Ok(w)
+}
+
+/// The window actions go to: the session's target (the overlay's window, or
+/// the one a chat/phone task read last), else the foreground window.
+async fn target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
+    let b = backend(ctx)?;
+    let w = match session(ctx).and_then(|s| s.target()) {
+        Some(t) => t,
+        None => b.foreground().await.map_err(err)?,
+    };
+    check_window(ctx, w)
+}
+
+/// The window reading tools look at. In a session that follows the foreground
+/// this is whatever is in front now, and it becomes the target of the actions
+/// that follow.
+async fn read_target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
+    match session(ctx).filter(|s| s.follow_foreground) {
+        Some(s) => {
+            let w = backend(ctx)?.foreground().await.map_err(err)?;
+            let w = check_window(ctx, w)?;
+            s.set_target(w.clone());
+            Ok(w)
+        }
+        None => target(ctx).await,
+    }
 }
 
 fn target_label(ctx: &ToolContext) -> String {
@@ -194,7 +216,7 @@ impl TypedTool for ScreenContext {
         })
     }
     async fn run(&self, _: NoArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let w = target(ctx).await?;
+        let w = read_target(ctx).await?;
         let b = backend(ctx)?
             .capture_context(
                 w.hwnd,
@@ -244,7 +266,7 @@ impl TypedTool for ScreenSnapshot {
         })
     }
     async fn run(&self, a: SnapshotArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let w = target(ctx).await?;
+        let w = read_target(ctx).await?;
         let opts = SnapshotOpts {
             max_nodes: a.max_nodes.unwrap_or(600).clamp(20, 2000),
             ..Default::default()
@@ -301,7 +323,7 @@ impl TypedTool for ScreenFind {
         })
     }
     async fn run(&self, a: FindArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let w = target(ctx).await?;
+        let w = read_target(ctx).await?;
         let q = FindQuery {
             text: a.text,
             kind: a.role.as_deref().and_then(ControlKind::parse),
@@ -376,7 +398,7 @@ impl TypedTool for ScreenScreenshot {
         if let Some(s) = session(ctx) {
             s.allow_screenshots();
         }
-        let w = target(ctx).await?;
+        let w = read_target(ctx).await?;
         let b = backend(ctx)?;
         let mut legend = vec![];
         let mut marks = vec![];
@@ -487,6 +509,63 @@ impl TypedTool for WindowFocus {
             s.set_target(w.clone());
         }
         Ok(json!({"ok": true, "app": w.process_name, "title": clean(&w.title, 120)}))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct WindowWaitArgs {
+    /// Part of the app's process name or window title, e.g. "notepad" or "Invoice".
+    pub text: String,
+    /// Seconds to wait (default 10, max 30).
+    pub timeout_secs: Option<u64>,
+}
+
+pub struct WindowWait;
+#[async_trait]
+impl TypedTool for WindowWait {
+    type Args = WindowWaitArgs;
+    const NAME: &'static str = "window_wait";
+    const DESCRIPTION: &'static str = "Wait until a window whose app or title contains the text is open, bring it to the front and make it the target. Call it right after app_open or after a click that opens another window.";
+    fn assess(&self, a: &WindowWaitArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
+        backend(ctx)?;
+        if a.text.trim().is_empty() {
+            return Err(ToolError::InvalidArgs("text is empty".into()));
+        }
+        Ok(Assessment {
+            risk: Risk::Normal,
+            summary: format!("Wait for the \"{}\" window", clean(&a.text, 80)),
+        })
+    }
+    async fn run(&self, a: WindowWaitArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let b = backend(ctx)?;
+        let want = a.text.trim().to_lowercase();
+        let secs = a.timeout_secs.unwrap_or(10).clamp(1, 30);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+        loop {
+            check_stop(ctx)?;
+            // Front to back, so the most recently used match wins.
+            let hit = b.list_windows().await.map_err(err)?.into_iter().find(|w| {
+                w.process_name.to_lowercase().contains(&want)
+                    || w.title.to_lowercase().contains(&want)
+            });
+            if let Some(w) = hit {
+                let w = check_window(ctx, w)?;
+                b.focus_window(w.hwnd).await.map_err(err)?;
+                if let Some(s) = session(ctx) {
+                    s.set_target(w.clone());
+                }
+                return Ok(
+                    json!({"ok": true, "app": w.process_name, "title": clean(&w.title, 120)}),
+                );
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ToolError::Failed(anyhow::anyhow!(
+                    "no window matching \"{}\" appeared within {secs} s; use window_list to see what is open",
+                    clean(&a.text, 80)
+                )));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
     }
 }
 

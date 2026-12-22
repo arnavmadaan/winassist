@@ -8,6 +8,29 @@
   pinned actions.
 - Pull requests from forks no longer fail on pushing screenshots.
 
+## 2026-12-22 · Operate the whole PC from the phone
+
+**Built**
+- Phone tasks can operate any app with Sky's screen reading and actions
+  (ADR-037, 038), up to 40 steps, with approvals over the live screen.
+- Direct control: gestures, zoom, shortcuts, sticky modifiers, monitor choice.
+- Sky panel on the phone: selection, quick actions, replace/undo, app switcher.
+- Overlay approvals reach phones; the PC stays awake during phone use.
+- See [features/phone-control.md](features/phone-control.md).
+
+**Fixed on the way**
+- Touch drags were cancelled by the browser; double taps clicked four times;
+  remote scrolling was inverted and had no gesture.
+- Stop now also stops text that is being typed into an app; closing the
+  overlay no longer stops a chat task's actions.
+- Screen tools in the main chat failed while WinAssist's own window was in front.
+
+**Checks**: `tools/remote-smoke/linux.sh` (gestures against the demo server, a
+task, an approval and Sky against the real app with the pretend mail window) and
+the "Phone access" step of the Windows UI smoke run (Notepad).
+
+**Not verified**: a real phone, two real monitors, live models.
+
 ## 2026-12-22 · Release groundwork: permanent address, updates, signing
 
 **Built**

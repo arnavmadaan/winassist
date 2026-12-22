@@ -9,7 +9,8 @@ It connects to other systems only for these things:
 * **The AI provider you choose** (DeepSeek, OpenAI, Anthropic or your own
   server). It receives your messages and what WinAssist needs to answer them:
   results of the tools it runs, such as file names or the contents of a file
-  you ask about, and, for the on-screen assistant, selected text, an outline of
+  you ask about, and, when it works in
+  other apps, selected text, an outline of
   the window, or a screenshot. WinAssist asks before it takes the first
   screenshot of a session. The provider's own privacy policy applies:
   DeepSeek <https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>,
