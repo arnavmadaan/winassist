@@ -205,12 +205,14 @@
   box.addEventListener("input", () => { if (mods.size && [...box.value].length === 1) { const k = box.value; box.value = ""; chord(k); } });
 
   // ---- Sky ----
+  let result = null; // the last quick action's text
   function skyNote(t, cls) { const e = $("skyNote"); e.textContent = t || ""; e.className = "status " + (cls || ""); }
   function skyBusy(b) { for (const e of document.querySelectorAll("#skyActions button, #skyAsk, #skyLangGo, #skyReplace, #skyRefresh")) e.disabled = b; }
-  function refreshSky() { skyBusy(true); skyNote("Looking at the PC…", "busy"); send({ t: "sky_context" }); }
+  // Until the PC answers, don't show (or act on) what was selected before.
+  function forgetSky() { skyBusy(true); result = null; $("skySel").textContent = ""; for (const id of ["skyActions", "skyAskRow", "skyLangRow", "skyResult", "skyDone"]) $(id).classList.add("hidden"); }
+  function refreshSky() { forgetSky(); skyNote("Looking at the PC…", "busy"); send({ t: "sky_context" }); }
   $("skyRefresh").onclick = refreshSky;
-  $("skyWin").onchange = (e) => { if (!e.target.value) return; skyBusy(true); skyNote("Switching…", "busy"); send({ t: "focus_window", hwnd: +e.target.value }); };
-  let result = null;
+  $("skyWin").onchange = (e) => { if (!e.target.value) return; forgetSky(); skyNote("Switching…", "busy"); send({ t: "focus_window", hwnd: +e.target.value }); };
   function showSky(m) {
     skyBusy(false); skyNote(m.note, m.note ? "bad" : "");
     const s = $("skyWin"); s.textContent = "";
@@ -222,8 +224,6 @@
     s.selectedIndex = Math.max(0, cur);
     $("skySel").textContent = m.selection ? "Selected: " + m.selection : "No text is selected on the PC. Select some there or with Touch, then press Refresh.";
     for (const id of ["skyActions", "skyAskRow"]) $(id).classList.toggle("hidden", !m.selection);
-    for (const id of ["skyResult", "skyLangRow", "skyDone"]) $(id).classList.add("hidden");
-    result = null;
   }
   function quick(action) { skyBusy(true); skyNote("Working…", "busy"); send({ t: "sky_quick", action }); }
   for (const b of document.querySelectorAll("[data-sky]")) b.onclick = () => {
