@@ -3,7 +3,7 @@
 Press **Ctrl+Alt+Space** in any app. A small WinAssist window opens next to
 your cursor or text caret, already knowing which app you are in and what text
 you selected. From there you can rewrite or translate the selection in place,
-ask about what is on screen, or (with **Agent** ticked) let WinAssist operate
+ask about what is on screen, or (with **Let it use the app** on) let WinAssist operate
 the app for you.
 
 ![Overlay over the mock mail app](../screenshots/sky/01-overlay.png)
@@ -18,14 +18,14 @@ background research is in [research/sky.md](../research/sky.md).
 | Fix, shorten, rephrase or translate text | Select it, press Ctrl+Alt+Space, click **Fix grammar** / **Shorter** / **Rewrite** / **Formal** / **Casual** / **Translate to …**, then **Replace** |
 | Put the result elsewhere | **Insert below** (keeps your text and adds the result after it) or **Copy** |
 | Undo a replacement | **Undo** in the overlay (sends Ctrl+Z to the app), or Ctrl+Z yourself: Replace gives the app focus back, which usually closes the overlay |
-| Ask about the selection | Type a question and press Enter. With text selected and Agent off, WinAssist answers or transforms; it only replaces your text if the model explicitly says so and you press Replace |
-| Have WinAssist do something in the app | Tick **Agent**, type the task ("turn on dark mode", "fill the form with …"), press Enter |
-| Stop it | **Esc** in the overlay, the **Stop** button, or **Ctrl+Alt+Esc** from anywhere |
-| Continue in the main window | **Open in chat** moves the conversation into the chat window |
+| Ask about the selection | Type a question and press Enter. With text selected and **Let it use the app** off, WinAssist answers or transforms; it only replaces your text if the model explicitly says so and you press Replace |
+| Have WinAssist do something in the app | Turn on **Let it use the app** (the pointer button), type the task ("turn on dark mode", "fill the form with …"), press Enter |
+| Stop it | **Esc** in the overlay, the red stop button, or **Ctrl+Alt+Esc** from anywhere |
+| Continue in the main window | The speech bubble (**Open in chat**) moves the conversation into the chat window |
 | Close | Esc (when idle), click elsewhere, or press Ctrl+Alt+Space again |
 
 The chips at the top show what will be sent with your prompt: the app
-(always), the selected text, and optionally the window outline (**+ Window**).
+(always), the selected text, and optionally the window outline (**Window +**).
 Click × on a chip to leave it out.
 
 ![Fix grammar result](../screenshots/sky/02-fix-grammar.png)
@@ -37,7 +37,7 @@ On Windows (CI, Notepad): the overlay with the selection, then Notepad after **R
 ![Agent turning on dark mode](../screenshots/sky/04-agent.png)
 ![Approval for a destructive button](../screenshots/sky/05-approval.png)
 
-## Settings (Settings → On-screen assistant)
+## Settings (Settings → On-screen)
 
 - **Enabled**, **Hotkey** (default `Ctrl+Alt+Space`), **Stop hotkey**
   (default `Ctrl+Alt+Escape`). If another app owns the hotkey, the error is

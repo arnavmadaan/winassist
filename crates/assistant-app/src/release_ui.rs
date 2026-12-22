@@ -1,9 +1,11 @@
 //! Settings sections for the phone address and updates, and the update bar.
 
+use crate::icons;
+use crate::theme::{self, Kind};
 use crate::updater::{State, Updater, VERSION};
 use assistant_core::config::{RemoteSettings, RemoteTransport, UpdateSettings};
 use assistant_remote::tunnel::TunnelState;
-use eframe::egui::{self, Color32, RichText, TextEdit};
+use eframe::egui::{self, RichText};
 
 const RELEASES: &str = "https://github.com/arnavmadaan/winassist/releases/latest";
 
@@ -11,22 +13,23 @@ const RELEASES: &str = "https://github.com/arnavmadaan/winassist/releases/latest
 /// Cloudflare tunnel token.
 pub fn phone_address(ui: &mut egui::Ui, r: &mut RemoteSettings, token: &mut String) {
     let t = &mut r.transport;
-    ui.radio_value(
-        t,
-        RemoteTransport::Tailscale,
-        "Permanent address, free (needs a Tailscale account)",
-    );
-    ui.radio_value(
-        t,
-        RemoteTransport::CloudflareNamed,
-        "Permanent address on my own domain (Cloudflare)",
-    );
-    ui.radio_value(
-        t,
-        RemoteTransport::Cloudflare,
-        "Temporary address, no account (pair again after each restart)",
-    );
-    ui.radio_value(t, RemoteTransport::Lan, "Same Wi-Fi only");
+    use RemoteTransport::*;
+    for (this, label, hint) in [
+        (Tailscale, "Permanent, free", "Needs a Tailscale account."),
+        (
+            CloudflareNamed,
+            "Permanent, on my own domain",
+            "Needs a Cloudflare account.",
+        ),
+        (
+            Cloudflare,
+            "Temporary",
+            "No account. Pair again after each restart.",
+        ),
+        (Lan, "Same Wi-Fi only", "No account. Works only at home."),
+    ] {
+        theme::choice(ui, t, this, label, hint);
+    }
     if r.transport == RemoteTransport::CloudflareNamed {
         ui.indent("named-tunnel", |ui| {
             ui.label(
@@ -40,19 +43,15 @@ pub fn phone_address(ui: &mut egui::Ui, r: &mut RemoteSettings, token: &mut Stri
                 "Open Cloudflare",
                 assistant_remote::permanent::CLOUDFLARE_DASHBOARD,
             );
-            ui.horizontal(|ui| {
-                ui.label("Address");
-                ui.add(TextEdit::singleline(&mut r.hostname).hint_text("pc.example.com"));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Tunnel token");
-                let saved = crate::remote::tunnel_token().is_some();
-                ui.add(TextEdit::singleline(token).password(true).hint_text(if saved {
-                    "Saved (paste to replace)"
-                } else {
-                    "Paste the command or token"
-                }));
-            });
+            theme::field(ui, "Address");
+            ui.add(theme::text_box(&mut r.hostname).hint_text("pc.example.com"));
+            theme::field(ui, "Tunnel token");
+            let saved = crate::remote::tunnel_token().is_some();
+            ui.add(theme::text_box(token).password(true).hint_text(if saved {
+                "Saved (paste to replace)"
+            } else {
+                "Paste the command or token"
+            }));
         });
     }
 }
@@ -71,36 +70,51 @@ pub fn save_phone_address(r: &mut RemoteSettings, token: &mut String) -> Result<
 }
 
 pub fn phone_status(ui: &mut egui::Ui, state: &TunnelState, phones: usize) {
+    let p = theme::pal(ui);
     match state {
-        TunnelState::Stopped => ui.label("Off."),
-        TunnelState::Starting(s) => ui.label(format!("Starting: {s}…")),
-        TunnelState::Online(u) => ui.label(format!("Online at {u} · {phones} phone(s) connected")),
-        TunnelState::Failed(e) => ui.label(format!("Problem: {e}")),
+        TunnelState::Stopped => theme::note(ui, "Off."),
+        TunnelState::Starting(s) => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(p.accent));
+                theme::note(ui, format!("Starting: {s}…"));
+            });
+        }
+        TunnelState::Online(u) => {
+            let n = match phones {
+                0 => "no phone connected".to_string(),
+                1 => "1 phone connected".into(),
+                n => format!("{n} phones connected"),
+            };
+            theme::message(ui, icons::CHECK_CIRCLE, p.ok, &format!("Online, {n}"));
+            theme::note(ui, u);
+        }
+        TunnelState::Failed(e) => {
+            theme::message(ui, icons::WARNING, p.danger, &format!("Problem: {e}"))
+        }
         TunnelState::NeedsAction { text, url } => {
-            ui.colored_label(Color32::from_rgb(217, 119, 6), text);
-            match url {
-                Some(u) => ui.hyperlink_to("Open the page", u),
-                None => ui.label(""),
+            theme::message(ui, icons::WARNING, p.warn, text);
+            if let Some(u) = url {
+                ui.hyperlink_to("Open the page", u);
             }
         }
-    };
+    }
 }
 
 pub fn updates(ui: &mut egui::Ui, u: &Updater, s: &mut UpdateSettings) {
-    ui.heading("Updates");
     let state = u.state();
-    ui.label(format!("WinAssist {VERSION}"));
-    ui.checkbox(
+    theme::note(ui, format!("This is WinAssist {VERSION}."));
+    theme::switch(
+        ui,
         &mut s.automatic,
-        "Download new versions automatically (installing waits for your click)",
+        "Download new versions",
+        "Installing always waits for your click.",
     );
     let busy = matches!(state, State::Checking | State::Downloading(_) | State::Off);
-    if ui
-        .add_enabled(!busy, egui::Button::new("Check for updates"))
-        .clicked()
-    {
-        u.check_now();
-    }
+    ui.add_enabled_ui(!busy, |ui| {
+        if theme::button(ui, "Check for updates", Kind::Secondary).clicked() {
+            u.check_now();
+        }
+    });
     match state {
         State::Idle => {}
         State::Off => {
@@ -141,18 +155,24 @@ pub fn update_bar(ui: &mut egui::Ui, u: &Updater, busy: bool, error: &mut Option
     };
     let mut quit = false;
     ui.horizontal_wrapped(|ui| {
+        ui.label(theme::icon(
+            icons::DOWNLOAD_SIMPLE,
+            16.0,
+            theme::pal(ui).accent,
+        ));
         ui.label(format!("WinAssist {} is ready.", m.version))
             .on_hover_text(&m.notes);
-        if ui
-            .add_enabled(!busy, egui::Button::new("Restart to update"))
-            .on_disabled_hover_text("Waiting for the current task to finish")
-            .clicked()
-        {
-            match u.install() {
-                Ok(()) => quit = true,
-                Err(e) => *error = Some(e),
+        ui.add_enabled_ui(!busy, |ui| {
+            if theme::button(ui, "Restart to update", Kind::Primary)
+                .on_disabled_hover_text("Waiting for the current task to finish")
+                .clicked()
+            {
+                match u.install() {
+                    Ok(()) => quit = true,
+                    Err(e) => *error = Some(e),
+                }
             }
-        }
+        });
     });
     quit
 }

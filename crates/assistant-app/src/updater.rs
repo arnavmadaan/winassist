@@ -120,6 +120,9 @@ impl Updater {
                 _ = self.check_now.notified() => true,
             };
             wait = EVERY;
+            // Again, because right after an update the installer that started
+            // this app may still have been running, and Windows keeps its file.
+            clean_up(&self.dir, &self.current);
             if !asked && !self.automatic.load(Ordering::SeqCst) {
                 continue;
             }

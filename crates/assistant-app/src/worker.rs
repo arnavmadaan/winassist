@@ -120,7 +120,6 @@ pub enum OverlayEvent {
     Quick {
         text: String,
         replace: bool,
-        label: String,
     },
     QuickFailed(String),
     /// A prompt over a selection turned out to be a command, not about the
@@ -933,7 +932,6 @@ fn spawn_quick(
                 s.overlay(OverlayEvent::Quick {
                     text: r.text,
                     replace: r.replace,
-                    label: action.label(),
                 })
             }
             Err(e) => s.overlay(OverlayEvent::QuickFailed(e.to_string())),

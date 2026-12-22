@@ -419,3 +419,26 @@ minutes; the toast is silent then.
 documents this one for Bluetooth audio. It needs no admin rights and no UI
 automation. Mice, keyboards and controllers reconnect by themselves, so the
 tool explains that instead.
+
+## ADR-055 · WinAssist has its own look, in one file (2026-12-22)
+**Choice:** `theme.rs` owns the colours, type and controls; screens may not
+style anything themselves. Light and dark follow Windows, with an override in
+Settings. The phone page uses the same colours, type and icons. The Windows
+setting is read by the app and applied to all windows at once: per-window
+detection missed changes and garbled text when two windows disagreed.
+**Why:** the stock egui look reads as a debug tool, and three surfaces that
+look alike are easier to trust when one of them asks for approval. Coral is
+kept for risky actions and errors, lime for alarms, so colour means something.
+
+## ADR-056 · Fonts and icons are bundled as small subsets (2026-12-22)
+**Choice:** Archivo (one variable file for text and headings) and a subset of
+Phosphor icons, built by `tools/fonts/build.py`; Windows' own fonts fill in
+other scripts.
+**Why:** Segoe UI may not be redistributed or used on the phone, and emoji
+render differently on every system. The phone page can't load outside files
+under its content policy.
+
+## ADR-057 · Settings is a screen, not a floating window (2026-12-22)
+**Choice:** Settings replaces the chat and is split into tabs; Save stays
+visible at the bottom.
+**Why:** the old window had grown into one long scroll inside a small window.

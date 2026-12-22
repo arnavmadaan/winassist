@@ -5,13 +5,16 @@ mod autostart;
 #[cfg(windows)]
 mod hotkey;
 mod icon;
+mod icons;
 mod instance;
+mod markdown;
 mod notify;
 mod overlay;
 mod phone_sky;
 mod release_ui;
 mod remote;
 mod secrets;
+mod theme;
 #[cfg(windows)]
 mod tray;
 mod ui;
@@ -144,10 +147,21 @@ fn main() -> anyhow::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let (screen, default_target) = screen_backend(stop.clone());
 
+    let mut viewport = egui::ViewportBuilder::default();
+    let mut height = 740.0;
+    if let Some(area) = work_area() {
+        // Leave room for the title bar, so the message box is never behind the
+        // taskbar on a small or scaled-up screen.
+        height = f32::min(height, area.height() - 48.0);
+        viewport = viewport.with_position([
+            area.center().x - 280.0,
+            area.top() + ((area.height() - height - 40.0) / 2.0).max(0.0),
+        ]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: viewport
             .with_title("WinAssist")
-            .with_inner_size([520.0, 720.0])
+            .with_inner_size([560.0, height])
             .with_min_inner_size([380.0, 420.0])
             .with_visible(!background)
             .with_icon(egui::IconData {
@@ -224,4 +238,34 @@ fn main() -> anyhow::Result<()> {
     drop(guard);
     rt.shutdown_timeout(std::time::Duration::from_secs(1));
     Ok(())
+}
+
+/// The main screen without the taskbar, in points.
+fn work_area() -> Option<egui::Rect> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::HiDpi::GetDpiForSystem;
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+        let mut r = RECT::default();
+        // Both answer in the same units, whether or not the process has been
+        // made DPI aware yet.
+        let scale = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                Some((&raw mut r).cast()),
+                Default::default(),
+            )
+            .ok()?;
+            GetDpiForSystem() as f32 / 96.0
+        };
+        let p = |x: i32, y: i32| egui::pos2(x as f32 / scale, y as f32 / scale);
+        Some(egui::Rect::from_min_max(
+            p(r.left, r.top),
+            p(r.right, r.bottom),
+        ))
+    }
+    #[cfg(not(windows))]
+    None
 }
