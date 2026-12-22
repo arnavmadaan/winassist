@@ -108,6 +108,15 @@ $player.Play(); Start-Sleep -Milliseconds 1300; Shot "21-voice-listening"
 $null = WaitFor { Heard 1 } 40
 Check "microphone-recorded-and-transcribed" ((Heard 1) -match "(?i)dark mode") (Heard 1)
 Check "spoken-command-ran" (WaitFor { (Get-ItemProperty $personalize).AppsUseLightTheme -eq 0 } 15) "Windows is in dark mode"
+# The window itself has to follow Windows (sampled in the empty lower left).
+Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);'
+function Brightness {
+  $r = New-Object int[] 4; $app.Refresh(); $null = [Win.Api]::GetWindowRect($app.MainWindowHandle, $r)
+  $bmp = New-Object System.Drawing.Bitmap 1, 1; $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r[0] + 14, $r[1] + 300, 0, 0, $bmp.Size); $b = $bmp.GetPixel(0, 0).GetBrightness()
+  $g.Dispose(); $bmp.Dispose(); return $b
+}
+Check "window-follows-dark-mode" (WaitFor { (Brightness) -lt 0.3 } 8) "brightness $(Brightness)"
 Shot "22-voice-dark-mode"
 
 # 4. Overlay, summoned by the talk hotkey over another app.

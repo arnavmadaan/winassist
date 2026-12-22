@@ -223,12 +223,77 @@ pub fn install(ctx: &egui::Context) {
     }
 }
 
+/// Use the light or dark look. Every window must get the same answer: a second
+/// one in the other look would rebuild the shared glyph texture in the middle
+/// of a frame and garble the first one's text. winit asks Windows per window
+/// and misses changes, so on Windows the setting is read here instead.
 pub fn apply(ctx: &egui::Context, a: Appearance) {
-    ctx.set_theme(match a {
-        Appearance::System => egui::ThemePreference::System,
-        Appearance::Light => egui::ThemePreference::Light,
-        Appearance::Dark => egui::ThemePreference::Dark,
-    });
+    use egui::ThemePreference as T;
+    let want = match a {
+        Appearance::System => match windows_is_dark() {
+            Some(true) => T::Dark,
+            Some(false) => T::Light,
+            None => T::System,
+        },
+        Appearance::Light => T::Light,
+        Appearance::Dark => T::Dark,
+    };
+    if ctx.options(|o| o.theme_preference) != want {
+        ctx.set_theme(want);
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(windows)]
+const PERSONALIZE: windows::core::PCWSTR =
+    windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+
+/// Whether Windows shows apps in dark mode (light if it was never set).
+fn windows_is_dark() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        let (mut v, mut n) = (0u32, 4u32);
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PERSONALIZE,
+                windows::core::w!("AppsUseLightTheme"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&raw mut v).cast()),
+                Some(&mut n),
+            )
+        };
+        Some(r.is_ok() && v == 0)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Repaint when Windows switches between light and dark, so `apply` sees it.
+pub fn watch_windows(ctx: &egui::Context) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET,
+            RegNotifyChangeKeyValue, RegOpenKeyExW,
+        };
+        let ctx = ctx.clone();
+        std::thread::spawn(move || unsafe {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, PERSONALIZE, None, KEY_NOTIFY, &mut key).is_err() {
+                return;
+            }
+            while RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false)
+                .is_ok()
+            {
+                ctx.request_repaint();
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = ctx;
 }
 
 /// Rounded corners for the frameless pop-up and a title bar in the app's own

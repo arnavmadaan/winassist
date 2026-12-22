@@ -125,6 +125,7 @@ impl App {
     ) -> Self {
         crate::theme::install(&cc.egui_ctx);
         crate::theme::apply(&cc.egui_ctx, cfg.appearance);
+        crate::theme::watch_windows(&cc.egui_ctx);
 
         #[cfg(windows)]
         let tray = match crate::tray::create(cc.egui_ctx.clone(), quitting.clone()) {
@@ -492,6 +493,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
+        crate::theme::apply(ctx, self.cfg.appearance);
         self.poll_hotkeys();
         if let Some(at) = self.summon_at {
             // Nothing else wakes an idle app for the test hook.
