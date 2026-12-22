@@ -47,6 +47,13 @@ jobs:
           for i in $(seq 1 30); do grep -q PAIR_URL demo2.log && break; sleep 1; done
           cd tools/remote-smoke
           node gestures.cjs "$(grep PAIR_URL ../../demo2.log | cut -d= -f2-)" ../../demo2.log ../../screenshots/phone/gestures
+      - name: Speak into the phone web app (fake microphone)
+        run: |
+          sudo apt-get update && sudo apt-get install -y espeak-ng
+          espeak-ng -w raw.wav "Switch to dark mode" && python3 tools/voice-smoke/pad.py raw.wav say.wav
+          ./target/debug/examples/demo 18702 > demo3.log 2>&1 &
+          for i in $(seq 1 30); do grep -q PAIR_URL demo3.log && break; sleep 1; done
+          NODE_PATH=tools/remote-smoke/node_modules node tools/voice-smoke/phone-voice.cjs "$(grep PAIR_URL demo3.log | cut -d= -f2-)" say.wav screenshots/phone
       - uses: actions/upload-artifact@v4
         if: always()
         with:

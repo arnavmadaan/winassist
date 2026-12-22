@@ -2,6 +2,7 @@
 //! chat and the on-screen overlay), and talks to the UI thread through channels.
 
 use crate::secrets;
+use crate::voice::{TranscriptTo, VoiceEvent};
 use assistant_core::agent::{ConfirmRequest, TurnContext, system_prompt};
 use assistant_core::config::Config;
 use assistant_core::llm::{LlmProvider, Message, ProviderSettings, Reasoning, build_provider};
@@ -26,6 +27,11 @@ pub enum Command {
     Send(String),
     /// A message typed on a paired phone.
     SendFromPhone(String),
+    /// Turn a recording (16 kHz mono) into text.
+    Transcribe {
+        audio: Vec<i16>,
+        reply: TranscriptTo,
+    },
     Stop,
     NewChat,
     UpdateConfig(Box<Config>),
@@ -94,6 +100,8 @@ pub enum UiEvent {
         cfg: Box<Config>,
         device: String,
     },
+    /// Voice input on this PC.
+    Voice(VoiceEvent),
     /// Something changed elsewhere (e.g. a phone answered an approval); repaint.
     Refresh,
 }
@@ -115,6 +123,11 @@ pub enum OverlayEvent {
         label: String,
     },
     QuickFailed(String),
+    /// A prompt over a selection turned out to be a command, not about the
+    /// text: run it as an agent task.
+    NeedsAgent {
+        text: String,
+    },
     Replaced {
         verified: bool,
         note: Option<String>,
@@ -526,6 +539,50 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     }
                 }));
             }
+            Command::Transcribe { audio, reply } => {
+                let target = w
+                    .cfg
+                    .voice
+                    .resolve(w.cfg.provider.kind, secrets::get_speech);
+                let auto_send = w.cfg.voice.auto_send;
+                let s = w.sink.clone();
+                tokio::spawn(async move {
+                    let started = std::time::Instant::now();
+                    let seconds = audio.len() as f32 / assistant_core::speech::RATE as f32;
+                    let result = match target {
+                        Ok(t) => {
+                            let r = t
+                                .transcribe(assistant_core::speech::encode_wav(&audio))
+                                .await;
+                            // Never log what was said.
+                            tracing::info!(
+                                service = t.service.id(),
+                                ok = r.is_ok(),
+                                seconds,
+                                ms = started.elapsed().as_millis() as u64,
+                                "voice.transcribe"
+                            );
+                            r
+                        }
+                        Err(e) => Err(e),
+                    };
+                    match reply {
+                        TranscriptTo::Desktop { id } => {
+                            s.send(UiEvent::Voice(VoiceEvent::Done { id, result }))
+                        }
+                        TranscriptTo::Phone { req } => {
+                            let ok = result.is_ok();
+                            let text = result.unwrap_or_else(|e| e);
+                            s.hub.publish(PcMsg::Transcript {
+                                req,
+                                ok,
+                                text,
+                                send: ok && auto_send,
+                            });
+                        }
+                    }
+                });
+            }
             Command::Stop => {
                 // Text being typed into an app checks this between characters.
                 w.stop.store(true, Ordering::SeqCst);
@@ -663,8 +720,16 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 chips,
                 agent: force_agent,
             } => {
-                if ov.task.as_ref().is_some_and(|t| !t.is_finished()) {
-                    continue;
+                if let Some(t) = ov.task.as_mut() {
+                    // A quick action that asked for the agent is just ending.
+                    let ended = t.is_finished()
+                        || tokio::time::timeout(std::time::Duration::from_millis(200), t)
+                            .await
+                            .is_ok();
+                    if !ended {
+                        continue;
+                    }
+                    ov.task = None;
                 }
                 w.stop.store(false, Ordering::SeqCst);
                 let selection = ov
@@ -862,6 +927,9 @@ fn spawn_quick(
         match quick::run(p.as_ref(), &action, &selection, &app).await {
             Ok(r) => {
                 tracing::info!(ms = started.elapsed().as_millis() as u64, "sky.quick");
+                if let (true, QuickAction::Custom(text)) = (r.act, &action) {
+                    return s.overlay(OverlayEvent::NeedsAgent { text: text.clone() });
+                }
                 s.overlay(OverlayEvent::Quick {
                     text: r.text,
                     replace: r.replace,

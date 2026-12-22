@@ -34,6 +34,8 @@ WinAssist lives in the tray. Closing the window hides it; use the tray menu
 | Variable | Effect |
 |---|---|
 | `WINASSIST_DEEPSEEK_API_KEY`, `WINASSIST_OPENAI_API_KEY`, `WINASSIST_ANTHROPIC_API_KEY`, `WINASSIST_CUSTOM_API_KEY` | override the stored key |
+| `WINASSIST_SPEECH_GROQ_API_KEY`, `WINASSIST_SPEECH_CUSTOM_API_KEY` | speech-only keys (DeepSeek and OpenAI reuse the chat key) |
+| `WINASSIST_MIC_WAV` | testing: play this WAV instead of opening the microphone |
 | `WINASSIST_LOG` | log filter, e.g. `debug` or `assistant_core=trace` |
 
 ## Headless CLI (no GUI)

@@ -21,7 +21,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "http2", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "http2", "multipart", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [profile.release]

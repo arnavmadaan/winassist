@@ -1,5 +1,26 @@
 # Progress log
 
+## 2026-12-22 · Voice input
+
+**Built**
+- Speak instead of typing in the chat window, the on-screen assistant and the
+  phone page, plus a talk hotkey (Ctrl+Alt+V) that works in any app. DeepSeek
+  (same key as chat), OpenAI, Groq or a custom server. ADR-042..044, see
+  [features/voice.md](features/voice.md).
+- A prompt over selected text that is really a command now runs as an agent
+  task instead of being answered as a question about the text.
+
+**Fixed**
+- The phone page could not send messages above roughly 100 KB: base64 encoding
+  spread the whole array into one call. This also affected real photos sent as
+  wallpaper.
+
+**Verified on `windows-latest`** (`tools/voice-smoke/run.ps1`): speech played
+into a virtual microphone, transcribed by Whisper, turned Windows dark from the
+chat window and was heard by the on-screen assistant.
+
+**Not verified:** live DeepSeek, OpenAI and Groq speech, a physical microphone.
+
 ## 2026-12-22 · Repository public: release trust
 
 - Privacy policy (shown by the installer), code signing policy and a checklist

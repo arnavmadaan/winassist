@@ -49,6 +49,13 @@ jobs:
         env:
           GALLIUM_DRIVER: llvmpipe
         run: ./tools/ui-smoke/overlay.ps1
+      # Real microphone path: a virtual sound card, Windows text-to-speech and Whisper.
+      - name: Voice input
+        if: always()
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/voice-smoke/run.ps1
       - name: Settings tools (week 2)
         if: always()
         shell: pwsh
@@ -114,6 +121,7 @@ jobs:
           cd /tmp/pub
           printf '# Windows UI smoke screenshots\n\nCommit %s, run %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
           if [ -f overlay-results.txt ]; then printf '\n## Overlay checks\n```\n' >> README.md; cat overlay-results.txt >> README.md; printf '```\n' >> README.md; fi
+          if [ -f voice-results.txt ]; then printf '\n## Voice checks\n```\n' >> README.md; cat voice-results.txt >> README.md; printf '```\n' >> README.md; fi
           for f in *.png *.jpg; do [ -f "$f" ] || continue; printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
           if [ -d settings ]; then
             printf '\n# Settings smoke (week 2)\n\n' >> README.md

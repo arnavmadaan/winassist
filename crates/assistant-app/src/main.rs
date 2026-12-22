@@ -16,6 +16,7 @@ mod secrets;
 mod tray;
 mod ui;
 mod updater;
+mod voice;
 mod worker;
 
 use assistant_core::config::{Config, app_dir};
@@ -186,6 +187,7 @@ fn main() -> anyhow::Result<()> {
                     .clone()
                     .run(move |a| s.send(worker::UiEvent::AlarmFired(a))),
             );
+            let voice = voice::Voice::new(sink.clone(), cmd_tx.clone());
             handle.spawn(worker::run(
                 worker::Worker {
                     cfg: cfg.clone(),
@@ -209,6 +211,7 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 updates,
                 default_target,
+                voice,
             );
             if background {
                 app.hide_until =

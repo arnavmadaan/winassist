@@ -11,17 +11,20 @@
   // ---- open / close ----
   const watch = () => send({ t: "screen", on: true, fps: 8, max_width: Math.min(1920, Math.max(1280, Math.round(Math.max(screen.width, screen.height) * devicePixelRatio))), monitor });
   $("screenBtn").onclick = () => {
+    cancelVoice(); // the box being spoken into is about to be covered
     on = true; $("screen").classList.remove("hidden"); resetZoom(); setMode(mode); watch(); showBusy();
     // An approval that is already waiting would be hidden behind this view.
     for (const m of openConfirms.values()) window.settingsConfirm(m);
   };
   $("closeScreen").onclick = () => {
+    cancelVoice();
     on = false; $("screen").classList.add("hidden"); send({ t: "screen", on: false });
     window.hideSheet();
   };
   window.onReconnected = () => { openConfirms.clear(); if (on) watch(); };
 
   function setMode(m) {
+    if (m !== "ask") cancelVoice();
     mode = m;
     for (const [id, name] of [["modeAsk", "ask"], ["modeTouch", "touch"], ["modeSky", "sky"]]) $(id).classList.toggle("on", name === m);
     $("askPane").classList.toggle("hidden", m !== "ask");
