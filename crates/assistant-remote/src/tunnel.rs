@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::watch;
 
@@ -181,7 +182,7 @@ impl Tunnel {
                     Err(e) => {
                         tracing::warn!("could not get cloudflared: {e:#}");
                         let _ = tx.send(TunnelState::Failed(format!("cloudflared: {e}")));
-                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                        tokio::time::sleep(Duration::from_secs(60)).await;
                         continue;
                     }
                 };
@@ -193,7 +194,7 @@ impl Tunnel {
                         let _ = tx.send(TunnelState::Failed(e.to_string()));
                     }
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+                tokio::time::sleep(Duration::from_secs(backoff)).await;
                 backoff = (backoff * 2).min(60);
             }
         });
@@ -237,11 +238,14 @@ async fn run_cloudflared(
             if let Some(h) = ready.take() {
                 h.abort();
             }
-            let tx = tx.clone();
-            ready = Some(tokio::spawn(async move {
-                wait_until_live(&url, std::time::Duration::from_secs(120)).await;
-                let _ = tx.send(TunnelState::Online(url));
-            }));
+            ready = Some(tokio::spawn(announce_when_live(
+                tx.clone(),
+                url.clone(),
+                move || {
+                    let url = url.clone();
+                    async move { wait_until_live(&url, Duration::from_secs(60)).await }
+                },
+            )));
         } else if line.contains("ERR") {
             last = line.clone();
         }
@@ -253,16 +257,40 @@ async fn run_cloudflared(
     anyhow::bail!("cloudflared exited ({status}): {last}")
 }
 
+/// Show the address once `check` (one round of waiting) says it works, however
+/// long that takes: Cloudflare usually publishes a quick tunnel's address in
+/// seconds but at times needs 5 to 20 minutes, and a QR code for an address
+/// that doesn't exist yet only gives the phone an error.
+async fn announce_when_live<F, Fut>(tx: watch::Sender<TunnelState>, url: String, check: F)
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let started = tokio::time::Instant::now();
+    while !check().await {
+        let minutes = started.elapsed().as_secs() / 60;
+        let _ = tx.send(TunnelState::Starting(format!(
+            "Cloudflare is slow to publish the new address ({minutes} min so far, it can take 20). \
+             The QR code works as soon as it is there. On the same Wi-Fi, \"Same Wi-Fi only\" works right away"
+        )));
+    }
+    tracing::info!(
+        seconds = started.elapsed().as_secs(),
+        "phone address is ready"
+    );
+    let _ = tx.send(TunnelState::Online(url));
+}
+
 /// Wait (up to `limit`) until an address resolves and serves the phone app;
 /// says whether it did. DNS is checked over HTTPS at Cloudflare first, so
 /// this PC's resolver never caches a "no such name" answer for it.
-pub(crate) async fn wait_until_live(url: &str, limit: std::time::Duration) -> bool {
+pub(crate) async fn wait_until_live(url: &str, limit: Duration) -> bool {
     let Some(host) = url.strip_prefix("https://") else {
         return false;
     };
     let host = host.split(':').next().unwrap_or(host);
     let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(Duration::from_secs(8))
         .build()
     else {
         return false;
@@ -277,9 +305,9 @@ pub(crate) async fn wait_until_live(url: &str, limit: std::time::Duration) -> bo
             tracing::info!("tunnel address is live");
             return true;
         }
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    tracing::warn!("tunnel address did not answer in time");
+    tracing::warn!(in_dns = resolved, "tunnel address did not answer in time");
     false
 }
 
@@ -353,6 +381,41 @@ mod tests {
             parse_quick_tunnel_url("https://UPPER.trycloudflare.com"),
             None
         );
+    }
+    /// A slow address is never shown early, and the wait is explained.
+    #[tokio::test]
+    async fn slow_address_is_announced_only_when_live() {
+        let (tx, mut rx) = watch::channel(TunnelState::default());
+        let live = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+        let checks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (l, c) = (live.clone(), checks.clone());
+        let task = tokio::spawn(announce_when_live(
+            tx,
+            "https://a.example".into(),
+            move || {
+                let (l, c) = (l.clone(), c.clone());
+                async move {
+                    // Two rounds fail, the third waits for the test.
+                    if c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 {
+                        return false;
+                    }
+                    l.acquire().await.is_ok()
+                }
+            },
+        ));
+        let s = rx
+            .wait_for(|s| matches!(s, TunnelState::Starting(_)))
+            .await
+            .unwrap()
+            .clone();
+        assert!(matches!(&s, TunnelState::Starting(m) if m.contains("Same Wi-Fi only")));
+        while checks.load(std::sync::atomic::Ordering::SeqCst) < 3 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!matches!(*rx.borrow(), TunnelState::Online(_)));
+        live.add_permits(1);
+        task.await.unwrap();
+        assert!(matches!(&*rx.borrow(), TunnelState::Online(u) if u == "https://a.example"));
     }
     #[test]
     fn hashing() {

@@ -41,6 +41,7 @@ foreach ($transport in @("cloudflare", "lan")) {
 }
 if (-not (Test-Path $link)) { Write-Host "phone access never came online"; exit 1 }
 $url = Get-Content $link -Raw
+if ($mode -ne "cloudflare") { Write-Host "::warning::Phone access was tested in Wi-Fi mode only: no tunnel address went live within 2 minutes." }
 Write-Host "mode: $mode, link host: $(([uri]$url).Host)"
 Start-Sleep -Seconds 5  # let the tunnel's DNS settle
 
