@@ -32,6 +32,8 @@ web page, a process name). The guard rails are in code, not in the prompt.
 | Phone app injection | Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY`, `no-referrer`; all dynamic text is inserted with `textContent`. |
 | Malicious `cloudflared` download | Pinned version and SHA-256; a mismatch is refused. A user-installed `cloudflared` on PATH is used as is. |
 | Fake update | The app has an Ed25519 public key built in and ignores any update whose `latest.json` isn't signed with the matching private key; the installer must match the signed size and SHA-256, checked after download and again right before it runs. Only newer versions are accepted, so an old one can't be replayed. The address is fixed at build time and must be https. |
+| Tampered or swapped download | Release installers carry a GitHub build attestation that ties the file to this repository, workflow and commit (`gh attestation verify`). The release job uses actions pinned to exact commits and no build cache. |
+| Pull requests from strangers | Workflows for forks run with a read-only token and without secrets; the job that sees the signing secrets never runs for pull requests. |
 | Leaked update key | The private key exists only as a GitHub Actions secret and in the owner's password manager. Whoever has it and can publish a release could ship an update, so guard both. |
 | Cloudflare tunnel token theft | Stored in Credential Manager, never in config, logs or the command line. It only routes traffic; messages stay end-to-end encrypted. |
 | Leftover public address after a crash | The tunnel programs are in a kill-on-close job object and end with WinAssist. |
