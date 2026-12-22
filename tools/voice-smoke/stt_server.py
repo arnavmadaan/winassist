@@ -46,8 +46,15 @@ class H(http.server.BaseHTTPRequestHandler):
             open(os.path.join(a.save, f"heard-{n}.wav"), "wb").write(audio)
         secs = w.getnframes() / 16000
         if model:
-            segs, _ = model.transcribe(io.BytesIO(audio), language="en", beam_size=5)
-            text = " ".join(s.text.strip() for s in segs)
+            # Raw samples: faster-whisper's own file decoding breaks with newer PyAV.
+            import numpy as np
+            pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768
+            try:
+                segs, _ = model.transcribe(pcm, language="en", beam_size=5)
+                text = " ".join(s.text.strip() for s in segs)
+            except Exception as e:
+                print(f"BROKEN {e!r}", flush=True)
+                return self.reply(500, {"error": {"message": repr(e)}})
         else:
             text = a.say
         print(f"HEARD {secs:.2f}s auth={'yes' if self.headers.get('Authorization') else 'no'} text={text!r}", flush=True)
@@ -62,5 +69,10 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Server(http.server.HTTPServer):
+    allow_reuse_address = False  # on Windows a second copy would silently share the port
+
+
+server = Server(("127.0.0.1", a.port), H)
 print("READY", flush=True)
-http.server.HTTPServer(("127.0.0.1", a.port), H).serve_forever()
+server.serve_forever()

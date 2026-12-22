@@ -51,7 +51,8 @@ python -m pip install --quiet faster-whisper
 $heard = Join-Path $env:TEMP "stt.log"; Remove-Item $heard -ErrorAction SilentlyContinue
 $stt = Start-Process python -ArgumentList "-u", "tools\voice-smoke\stt_server.py", "--whisper", "base.en" -RedirectStandardOutput $heard -RedirectStandardError "$heard.err" -PassThru -WindowStyle Hidden
 $mock = Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden
-function HeardLines { @(Get-Content $heard -ErrorAction SilentlyContinue | Select-String "^HEARD") }
+# The n-th transcript so far (from 1), or an empty string.
+function Heard($n) { $l = @(Get-Content $heard -ErrorAction SilentlyContinue | Where-Object { $_ -like "HEARD*" }); if ($l.Count -ge $n) { $l[$n - 1] } else { "" } }
 Check "speech-service-ready" (WaitFor { (Get-Content $heard -ErrorAction SilentlyContinue) -match "READY" } 180) "Whisper base.en"
 
 # The voice.
@@ -71,7 +72,12 @@ if ([Mic.Api]::waveInGetNumDevs() -eq 0) {
 
 # A virtual sound card to speak into.
 Start-Service audiosrv -ErrorAction SilentlyContinue
-choco install vb-cable -y --no-progress | Select-Object -Last 3 | Write-Host
+# Third-party helper pinned to a reviewed commit: installs VB-CABLE and trusts its driver.
+$helper = Join-Path $env:TEMP "sound-ci-helpers"
+git clone -q https://github.com/LABSN/sound-ci-helpers $helper
+git -C $helper checkout -q 8d23f568d34e481a2ce2bc94445795476d29b53a
+if ($LASTEXITCODE) { throw "could not get the pinned sound helper" }
+powershell -ExecutionPolicy Bypass -File (Join-Path $helper "windows\setup_sound.ps1") | Write-Host
 $null = WaitFor { [Mic.Api]::waveInGetNumDevs() -gt 0 } 30
 Check "virtual-microphone" ([Mic.Api]::waveInGetNumDevs() -gt 0) "VB-CABLE recording devices: $([Mic.Api]::waveInGetNumDevs())"
 $player = New-Object System.Media.SoundPlayer $say
@@ -81,8 +87,8 @@ Set-ItemProperty $personalize AppsUseLightTheme 1
 $app = StartApp
 $null = $wsh.AppActivate("WinAssist"); Start-Sleep -Milliseconds 500; Talk; Start-Sleep -Milliseconds 700
 $player.Play(); Start-Sleep -Milliseconds 1300; Shot "21-voice-listening"
-$ok = WaitFor { (HeardLines).Count -ge 1 } 40
-Check "microphone-recorded-and-transcribed" ($ok -and ("$((HeardLines)[0])" -match "(?i)dark mode")) "$((HeardLines)[0])"
+$null = WaitFor { Heard 1 } 40
+Check "microphone-recorded-and-transcribed" ((Heard 1) -match "(?i)dark mode") (Heard 1)
 Check "spoken-command-ran" (WaitFor { (Get-ItemProperty $personalize).AppsUseLightTheme -eq 0 } 15) "Windows is in dark mode"
 Shot "22-voice-dark-mode"
 
@@ -91,8 +97,8 @@ $doc = Join-Path $env:TEMP "voice-note.txt"; Set-Content $doc "shopping list" -N
 $np = Start-Process notepad $doc -PassThru; Start-Sleep -Seconds 3
 $null = $wsh.AppActivate("voice-note"); Start-Sleep -Milliseconds 500; Talk; Start-Sleep -Milliseconds 900
 $player.Play(); Start-Sleep -Milliseconds 1200; Shot "23-voice-overlay-listening"
-$ok = WaitFor { (HeardLines).Count -ge 2 } 40
-Check "overlay-heard" ($ok -and ("$((HeardLines)[1])" -match "(?i)dark mode")) "$((HeardLines)[1])"
+$null = WaitFor { Heard 2 } 40
+Check "overlay-heard" ((Heard 2) -match "(?i)dark mode") (Heard 2)
 Start-Sleep -Seconds 5; Shot "24-voice-overlay-answer"
 
 Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 25
