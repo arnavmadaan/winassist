@@ -72,6 +72,12 @@ public static class W {
     SendMessage(e, 0x000D, (IntPtr)(n + 1), sb);
     return sb.ToString();
   }
+  // EM_SETSEL: a sent Ctrl+A can lose its Ctrl on a busy machine and type an "a".
+  public static void SelectAll(IntPtr top) {
+    IntPtr e = FindWindowEx(top, IntPtr.Zero, "Edit", null);
+    if (e == IntPtr.Zero) e = FindWindowEx(top, IntPtr.Zero, "RichEditD2DPT", null);
+    SendMessage(e, 0x00B1, IntPtr.Zero, (IntPtr)(-1));
+  }
   public static void Click(int x, int y) {
     SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
     mouse_event(0x02, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(40);
@@ -79,6 +85,7 @@ public static class W {
   }
 }
 "@
+function SelectAll { [W]::SelectAll((Get-Process -Id $np.Id).MainWindowHandle); Start-Sleep -Milliseconds 300 }
 function NotepadText { [W]::EditText((Get-Process -Id $np.Id).MainWindowHandle) }
 # The overlay: a top-level "WinAssist" window about 560x460 logical pixels.
 function OverlayRect {
@@ -100,7 +107,7 @@ function PressAt($name) {
   return $true
 }
 FocusNotepad
-[System.Windows.Forms.SendKeys]::SendWait("^a"); Start-Sleep -Milliseconds 300
+SelectAll
 # What managed UI Automation sees (diagnostic only).
 try {
   $w = $AE::FromHandle((Get-Process -Id $np.Id).MainWindowHandle)
@@ -130,7 +137,7 @@ Start-Sleep -Seconds 2
 $app = Start-Process $Exe -PassThru
 Start-Sleep -Seconds 6
 FocusNotepad
-[System.Windows.Forms.SendKeys]::SendWait("^a"); Start-Sleep -Milliseconds 300
+SelectAll
 [System.Windows.Forms.SendKeys]::SendWait("^% "); Start-Sleep -Seconds 2
 Shot "11-overlay"
 $ov = OverlayRect

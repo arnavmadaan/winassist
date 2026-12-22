@@ -29,9 +29,12 @@ foreach ($transport in @("cloudflare", "lan")) {
   "{""provider"":{""kind"":""custom"",""base_url"":""http://127.0.0.1:18090/v1"",""model"":""scripted-test-model"",""reasoning"":""off""},""voice"":{""service"":""custom"",""base_url"":""http://127.0.0.1:18091/v1""},""remote"":{""enabled"":true,""transport"":""$transport"",""port"":18766,""allow_control"":true}}" | Set-Content (Join-Path $cfgDir "config.json")
   $link = Join-Path $env:TEMP "pair-link.txt"; Remove-Item $link -ErrorAction SilentlyContinue
   $env:WINASSIST_DEV_PAIR_LINK_FILE = $link
+  Remove-Item (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue
   $app = Start-Process $Exe -PassThru
-  for ($i = 0; $i -lt 120 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
-  if (Test-Path $link) { $mode = $transport; break }
+  # The app itself waits up to 120 s for a new address, on top of the download.
+  for ($i = 0; $i -lt 200 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+  $dead = [bool](Select-String -Path (Join-Path $cfgDir "winassist.log") -Pattern "did not answer in time" -Quiet -ErrorAction SilentlyContinue)
+  if ((Test-Path $link) -and -not $dead) { $mode = $transport; break }
   Write-Host "no pairing link with transport=$transport"
   Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 20
   Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2

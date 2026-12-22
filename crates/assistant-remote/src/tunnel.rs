@@ -179,6 +179,7 @@ impl Tunnel {
                 let bin = match ensure_cloudflared(&bin_dir).await {
                     Ok(b) => b,
                     Err(e) => {
+                        tracing::warn!("could not get cloudflared: {e:#}");
                         let _ = tx.send(TunnelState::Failed(format!("cloudflared: {e}")));
                         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                         continue;
@@ -188,6 +189,7 @@ impl Tunnel {
                 match run_cloudflared(&bin, port, &tx).await {
                     Ok(()) => {}
                     Err(e) => {
+                        tracing::warn!("tunnel stopped: {e:#}");
                         let _ = tx.send(TunnelState::Failed(e.to_string()));
                     }
                 }
@@ -225,6 +227,7 @@ async fn run_cloudflared(
     let mut ready: Option<tokio::task::JoinHandle<()>> = None;
     while let Some(line) = lines.next_line().await? {
         if let Some(url) = parse_quick_tunnel_url(&line) {
+            tracing::info!("tunnel address assigned; waiting for it to go live");
             // cloudflared prints the address before Cloudflare's DNS has it.
             // A phone that looks it up too early gets "name not resolved"
             // (and may cache that), so only announce it once it works.
