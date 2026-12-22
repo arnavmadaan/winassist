@@ -260,6 +260,12 @@ before reporting *Online*.
 **Why:** the first Windows CI run showed the phone getting
 `ERR_NAME_NOT_RESOLVED` when it opened the link immediately. Asking the OS
 resolver too early could also cache a negative answer, hence DoH first.
+**Update (2026-12-22):** WinAssist waits as long as it takes and says why.
+It used to show the address after two minutes regardless. That day Cloudflare
+published addresses 10 and 12 minutes after handing them out (measured at its
+own nameserver, [cloudflared #1835](https://github.com/cloudflare/cloudflared/issues/1835)),
+so the QR code led nowhere. Early lookups do no harm: "no such name" is only
+remembered for 60 seconds.
 
 
 ## ADR-033 · Stream, then re-assemble into a normal response (2026-12-17)

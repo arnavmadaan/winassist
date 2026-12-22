@@ -133,7 +133,9 @@ phone browser ──wss──▶ Cloudflare edge ──▶ cloudflared ──▶
 
 ## Limits
 
-* A new quick-tunnel address takes a few seconds to appear in DNS.
+* A new temporary address usually works within seconds, but Cloudflare sometimes
+  needs 5 to 20 minutes to publish it. The QR code appears once it works; until
+  then use *Same Wi-Fi only* or a permanent address.
   WinAssist checks it over DNS-over-HTTPS and loads the page through it before
   showing the QR code, so a phone never scans a link that doesn't work yet.
 * The temporary address changes each time WinAssist starts, so **re-scan the

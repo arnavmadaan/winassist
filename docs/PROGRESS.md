@@ -1,5 +1,14 @@
 # Progress log
 
+## 2026-12-22 · Slow temporary addresses
+
+- The QR code for a temporary address is shown only once the address works.
+  Cloudflare took 10 to 12 minutes that day; WinAssist gave up waiting after
+  two and showed a code that led nowhere. Settings now explains the wait.
+- `demo -- <port> --tunnel` runs the demo server over a real quick tunnel.
+- The Windows phone test falls back to Wi-Fi mode after two minutes and now
+  prints a warning when it does, because that run says nothing about the tunnel.
+
 ## 2026-12-22 · Voice input
 
 **Built**

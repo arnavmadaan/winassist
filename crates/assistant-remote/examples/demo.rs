@@ -4,7 +4,9 @@
 //! ```text
 //! cargo run -p assistant-remote --example demo -- 18700
 //! ```
-//! Prints `PAIR_URL=...`; open it in a (phone-sized) browser.
+//! Prints `PAIR_URL=...`; open it in a (phone-sized) browser. With `--tunnel`
+//! as second argument the address is a real Cloudflare quick tunnel (needs
+//! `cloudflared` on PATH), printed once it works.
 
 use assistant_core::Risk;
 use assistant_remote::crypto::KeyPair;
@@ -12,11 +14,14 @@ use assistant_remote::hub::Hub;
 use assistant_remote::pairing::Pairing;
 use assistant_remote::protocol::{PcMsg, PhoneMsg};
 use assistant_remote::server::{ServerState, serve};
+use assistant_remote::tunnel::{Tunnel, TunnelState};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 #[tokio::main]
 async fn main() {
+    #[allow(deprecated)] // ring is what the app uses too (see main.rs)
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let port: u16 = std::env::args()
         .nth(1)
         .and_then(|p| p.parse().ok())
@@ -61,8 +66,23 @@ async fn main() {
         text: "Chrome (1.2 GB), Code (800 MB) and Teams (610 MB).".into(),
     });
     hub.publish(PcMsg::TurnDone);
+    let mut base = format!("http://127.0.0.1:{port}");
+    let tunnel = (std::env::args().nth(2).as_deref() == Some("--tunnel"))
+        .then(|| Tunnel::cloudflare(dir.join("bin"), port));
+    if let Some(t) = &tunnel {
+        let mut state = t.state.clone();
+        loop {
+            let s = state.borrow_and_update().clone();
+            println!("TUNNEL {s:?}");
+            if let TunnelState::Online(url) = s {
+                base = url;
+                break;
+            }
+            state.changed().await.unwrap();
+        }
+    }
     println!(
-        "PAIR_URL=http://127.0.0.1:{port}/#{}",
+        "PAIR_URL={base}/#{}",
         pairing.new_pairing_fragment(chrono::Utc::now())
     );
 

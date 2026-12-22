@@ -7,25 +7,15 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - run: |
-          curl -fsSLo cf https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64; chmod +x cf
-          mkdir w; echo hello-probe > w/index.html; (cd w && python3 -m http.server 8099 >/dev/null 2>&1 &)
-          NS=$(dig +short NS trycloudflare.com | head -1); echo "NS=$NS"; dig +noall +answer SOA trycloudflare.com
-          for i in 1 2; do ./cf tunnel --no-autoupdate --url http://127.0.0.1:8099 > t$i.log 2>&1 & done
-          host() { grep -oE '[a-z0-9-]+\.trycloudflare\.com' t$1.log | grep -v '^api\.' | head -1; }
-          for _ in $(seq 60); do [ -n "$(host 1)" ] && [ -n "$(host 2)" ] && break; sleep 1; done
-          A=$(host 1); B=$(host 2); S=$SECONDS; echo "A=$A (asked over DoH from the start) B=$B (DoH only once the nameserver has it)"
-          doh() { curl -s -m 8 -H 'accept: application/dns-json' "https://$1&name=$2&type=A" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['Status'], len(d.get('Answer',[])), [a.get('TTL') for a in d.get('Authority',[])])"; }
-          CF='cloudflare-dns.com/dns-query?x=1'; G='dns.google/resolve?x=1'
-          edge() { curl -s -m 8 -o /dev/null -w '%{http_code}' --resolve "$1:443:104.16.230.132" "https://$1/"; }
-          doneB=0
-          while [ $((SECONDS-S)) -lt 1300 ]; do
-            a=$(dig +short @$NS A $A | wc -l); b=$(dig +short @$NS A $B | wc -l); da=$(doh "$CF" $A)
-            echo "t=$((SECONDS-S)) authoritative A=$a B=$b | DoH A: $da | edge A=$(edge $A) B=$(edge $B)"
-            if [ "$b" -gt 0 ] && [ $doneB = 0 ]; then doneB=1; echo "  B first DoH: cf $(doh "$CF" $B) google $(doh "$G" $B)"; fi
-            if [ "$a" -gt 0 ] && [ $doneB = 1 ] && [ "$(echo $da | cut -d' ' -f2)" -gt 0 ]; then echo "both live"; break; fi
-            sleep 10
-          done
-          echo ---; grep -vE 'hello' t1.log | tail -30
+          mkdir -p ~/b; curl -fsSLo ~/b/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64; chmod +x ~/b/cloudflared; export PATH=$HOME/b:$PATH
+          cargo build -q -p assistant-remote --example demo
+          (cd tools/remote-smoke && npm install --no-audit --no-fund playwright@1 && npx playwright install --with-deps chromium) > /dev/null 2>&1
+          ./target/debug/examples/demo 18701 --tunnel > demo.log 2>&1 &
+          S=$SECONDS; while ! grep -q PAIR_URL demo.log && [ $((SECONDS-S)) -lt 2000 ]; do sleep 2; done
+          echo "waited $((SECONDS-S)) s"; grep TUNNEL demo.log
+          cd tools/remote-smoke; node phone.cjs "$(grep PAIR_URL ../../demo.log | cut -d= -f2-)" out
