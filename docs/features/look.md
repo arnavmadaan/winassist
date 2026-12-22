@@ -4,6 +4,10 @@
 |---|---|---|
 | ![Empty chat, light](../images/look/start-light.png) | ![Empty chat, dark](../images/look/start-dark.png) | ![Chat on the phone](../images/look/phone-chat.png) |
 
+On Windows, just after it was told to switch to dark mode:
+
+![WinAssist on Windows in dark mode](../images/look/windows-dark.png)
+
 * **Colour has a job.** Cobalt: you, and the main action. Coral: risky actions,
   errors, stop. Lime: a ringing alarm. Everything else is neutral.
 * **Type**: Archivo, wide and heavy for headings, regular for text.
