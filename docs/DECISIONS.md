@@ -318,3 +318,11 @@ that exact name was asked for, because then the approval prompt appears.
 **Choice:** loop a Windows alarm sound until dismissed, for at most five
 minutes; the toast is silent then.
 **Why:** a toast rings for about 25 seconds, and Do Not Disturb can hide it.
+
+## ADR-054 · Bluetooth audio is connected through its audio driver (2026-12-22)
+**Choice:** find the paired device's audio endpoints by container id and send
+`KSPROPERTY_ONESHOT_RECONNECT` / `_DISCONNECT`, then check the endpoint state.
+**Why:** Windows has no general "connect this device" call, but Microsoft
+documents this one for Bluetooth audio. It needs no admin rights and no UI
+automation. Mice, keyboards and controllers reconnect by themselves, so the
+tool explains that instead.

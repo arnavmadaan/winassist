@@ -13,7 +13,7 @@
 //! | [`audio`] | `volume_get`, `volume_set` |
 //! | [`display`] | `brightness_get`, `brightness_set` |
 //! | [`wifi`] | `wifi_list`, `wifi_connect`, `wifi_disconnect` |
-//! | [`bluetooth`] | `bluetooth_list`, `bluetooth_pair`, `bluetooth_unpair` |
+//! | [`bluetooth`] | `bluetooth_list`, `bluetooth_connect`, `bluetooth_disconnect`, `bluetooth_pair`, `bluetooth_unpair` |
 //! | [`radios`] | `radio_set`, `settings_open` |
 
 pub mod alarms;

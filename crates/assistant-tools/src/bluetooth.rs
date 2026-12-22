@@ -1,5 +1,6 @@
 //! Bluetooth devices through WinRT `Windows.Devices.Enumeration`: list paired
-//! (and optionally nearby) devices, pair and unpair. Turning the radio on/off
+//! (and optionally nearby) devices, pair and unpair. Paired headphones and
+//! speakers are connected through their audio driver. Turning the radio on/off
 //! lives in [`crate::radios`].
 //!
 //! Pairing accepts only "confirm only" and "just works" pairing. Devices that
@@ -15,6 +16,8 @@ use serde_json::{Value, json};
 
 pub fn register(r: &mut ToolRegistry) {
     r.register(BluetoothList)
+        .register(BluetoothConnect)
+        .register(BluetoothDisconnect)
         .register(BluetoothPair)
         .register(BluetoothUnpair);
 }
@@ -118,6 +121,56 @@ pub struct DeviceArgs {
     pub device: String,
 }
 
+fn device_summary(a: &DeviceArgs, verb: &str) -> Result<Assessment, ToolError> {
+    if a.device.trim().is_empty() {
+        return Err(ToolError::InvalidArgs("device is empty".into()));
+    }
+    Ok(Assessment {
+        risk: Risk::Normal,
+        summary: format!("{verb} Bluetooth device '{}'", a.device),
+    })
+}
+
+/// A switched-off radio is the most likely reason nothing connects.
+async fn require_radio_on() -> Result<(), ToolError> {
+    match crate::radios::state(crate::radios::RadioKind::Bluetooth).await {
+        Ok(s) if s != "on" => Err(ToolError::Failed(anyhow::anyhow!(
+            "Bluetooth is {s}; turn it on first (radio_set)"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+pub struct BluetoothConnect;
+#[async_trait]
+impl TypedTool for BluetoothConnect {
+    type Args = DeviceArgs;
+    const NAME: &'static str = "bluetooth_connect";
+    const DESCRIPTION: &'static str = "Connect already paired Bluetooth headphones or speakers. The device must be switched on and in range. To switch from one to another, disconnect the first.";
+    fn assess(&self, a: &DeviceArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
+        device_summary(a, "Connect")
+    }
+    async fn run(&self, a: DeviceArgs, _: &ToolContext) -> Result<Value, ToolError> {
+        require_radio_on().await?;
+        platform::set_connected(&a.device, true).await
+    }
+}
+
+pub struct BluetoothDisconnect;
+#[async_trait]
+impl TypedTool for BluetoothDisconnect {
+    type Args = DeviceArgs;
+    const NAME: &'static str = "bluetooth_disconnect";
+    const DESCRIPTION: &'static str =
+        "Disconnect Bluetooth headphones or speakers. They stay paired.";
+    fn assess(&self, a: &DeviceArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
+        device_summary(a, "Disconnect")
+    }
+    async fn run(&self, a: DeviceArgs, _: &ToolContext) -> Result<Value, ToolError> {
+        platform::set_connected(&a.device, false).await
+    }
+}
+
 pub struct BluetoothPair;
 #[async_trait]
 impl TypedTool for BluetoothPair {
@@ -169,14 +222,152 @@ mod platform {
     use std::sync::{Arc, Mutex};
     use windows::Devices::Enumeration::*;
     use windows::Foundation::{IPropertyValue, TypedEventHandler};
-    use windows::core::{HSTRING, Interface};
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_ContainerId;
+    use windows::Win32::Media::Audio::{
+        DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED,
+        IDeviceTopology, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eAll,
+    };
+    use windows::Win32::Media::KernelStreaming::{
+        IKsControl, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0, KSPROPERTY_ONESHOT_DISCONNECT,
+        KSPROPERTY_ONESHOT_RECONNECT, KSPROPERTY_TYPE_GET, KSPROPSETID_BtAudio,
+    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
+    use windows::Win32::System::Variant::VT_CLSID;
+    use windows::core::{GUID, HSTRING, Interface};
     use windows_collections::IIterable;
 
     const IS_CONNECTED: &str = "System.Devices.Aep.IsConnected";
     const IS_PAIRED: &str = "System.Devices.Aep.IsPaired";
+    /// Identifies the physical device; its audio endpoints carry the same id.
+    const CONTAINER: &str = "System.Devices.Aep.ContainerId";
 
     fn props() -> IIterable<HSTRING> {
-        IIterable::from(vec![HSTRING::from(IS_CONNECTED), HSTRING::from(IS_PAIRED)])
+        IIterable::from(vec![
+            HSTRING::from(IS_CONNECTED),
+            HSTRING::from(IS_PAIRED),
+            HSTRING::from(CONTAINER),
+        ])
+    }
+
+    fn container_of(d: &DeviceInformation) -> windows::core::Result<GUID> {
+        let v = d.Properties()?.Lookup(&HSTRING::from(CONTAINER))?;
+        v.cast::<IPropertyValue>()?.GetGuid()
+    }
+
+    fn endpoint_container(dev: &IMMDevice) -> Option<GUID> {
+        unsafe {
+            let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+            let v = store.GetValue(&PKEY_Device_ContainerId).ok()?;
+            let inner = &v.Anonymous.Anonymous;
+            let p = inner.Anonymous.puuid;
+            (inner.vt == VT_CLSID && !p.is_null()).then(|| *p)
+        }
+    }
+
+    /// The playback and microphone endpoints of one physical device.
+    fn endpoints(
+        en: &IMMDeviceEnumerator,
+        container: GUID,
+    ) -> windows::core::Result<Vec<IMMDevice>> {
+        // Disconnected Bluetooth endpoints are "unplugged" or "not present".
+        let any = DEVICE_STATE(
+            DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0 | DEVICE_STATE_NOTPRESENT.0,
+        );
+        unsafe {
+            let all = en.EnumAudioEndpoints(eAll, any)?;
+            Ok((0..all.GetCount()?)
+                .filter_map(|i| all.Item(i).ok())
+                .filter(|d| endpoint_container(d) == Some(container))
+                .collect())
+        }
+    }
+
+    fn is_active(d: &IMMDevice) -> bool {
+        unsafe { d.GetState() }.is_ok_and(|s| s == DEVICE_STATE_ACTIVE)
+    }
+
+    /// Ask the Bluetooth audio driver behind an endpoint to connect or
+    /// disconnect. Success only means that it will try.
+    fn request(
+        en: &IMMDeviceEnumerator,
+        dev: &IMMDevice,
+        connect: bool,
+    ) -> windows::core::Result<()> {
+        unsafe {
+            let topology: IDeviceTopology = dev.Activate(CLSCTX_ALL, None)?;
+            let id = topology.GetConnector(0)?.GetDeviceIdConnectedTo()?;
+            let filter = en.GetDevice(id);
+            CoTaskMemFree(Some(id.0 as *const _));
+            let control: IKsControl = filter?.Activate(CLSCTX_ALL, None)?;
+            let what = if connect {
+                KSPROPERTY_ONESHOT_RECONNECT
+            } else {
+                KSPROPERTY_ONESHOT_DISCONNECT
+            };
+            let property = KSIDENTIFIER {
+                Anonymous: KSIDENTIFIER_0 {
+                    Anonymous: KSIDENTIFIER_0_0 {
+                        Set: KSPROPSETID_BtAudio,
+                        Id: what.0 as u32,
+                        Flags: KSPROPERTY_TYPE_GET,
+                    },
+                },
+            };
+            let mut returned = 0u32;
+            control.KsProperty(
+                &property,
+                std::mem::size_of::<KSIDENTIFIER>() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+            )
+        }
+    }
+
+    pub async fn set_connected(query: &str, connect: bool) -> Result<Value, ToolError> {
+        let q = query.to_string();
+        blocking(move || {
+            let d = resolve(&q, true)?;
+            let name = d.Name().map(|n| n.to_string_lossy()).unwrap_or_default();
+            let audio = |e: windows::core::Error| failed("audio devices unavailable", e.message());
+            let en: IMMDeviceEnumerator =
+                unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.map_err(audio)?;
+            let container = container_of(&d).map_err(|e| failed("device details", e.message()))?;
+            let find = || endpoints(&en, container).map_err(audio);
+            let eps = find()?;
+            if eps.is_empty() {
+                return Err(ToolError::Unsupported(format!(
+                    "'{name}' is not a headphone or speaker. Mice, keyboards and controllers connect by themselves when they are switched on"
+                )));
+            }
+            if eps.iter().any(is_active) == connect {
+                return Ok(json!({ "device": name, "connected": connect, "note": "nothing to change" }));
+            }
+            // Music and calls are separate connections; ask for each of them.
+            let results: Vec<_> = eps.iter().map(|e| request(&en, e, connect)).collect();
+            if results.iter().all(|r| r.is_err()) {
+                let e = results.into_iter().find_map(Result::err);
+                return Err(failed(
+                    &format!("the driver of '{name}' refused"),
+                    e.map(|e| e.message()).unwrap_or_default(),
+                ));
+            }
+            // The driver answers before the connection is made, so watch for it.
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if find()?.iter().any(is_active) == connect {
+                    return Ok(json!({ "device": name, "connected": connect }));
+                }
+            }
+            Err(ToolError::Failed(if connect {
+                anyhow::anyhow!(
+                    "'{name}' did not connect within 15 s. Check that it is switched on, close by, and not connected to a phone or another PC"
+                )
+            } else {
+                anyhow::anyhow!("'{name}' is still connected")
+            }))
+        })
+        .await
     }
 
     fn get_bool(d: &DeviceInformation, key: &str) -> bool {
@@ -355,6 +546,9 @@ mod platform {
     pub async fn list(_: bool, _: u64) -> Result<Vec<Device>, ToolError> {
         Err(no())
     }
+    pub async fn set_connected(_: &str, _: bool) -> Result<Value, ToolError> {
+        Err(no())
+    }
     pub async fn pair(_: &str) -> Result<Value, ToolError> {
         Err(no())
     }
@@ -408,6 +602,11 @@ mod tests {
         let ctx = ToolContext::default();
         let a = DeviceArgs { device: "x".into() };
         assert_eq!(BluetoothPair.assess(&a, &ctx).unwrap().risk, Risk::Normal);
+        let c = BluetoothConnect.assess(&a, &ctx).unwrap();
+        assert_eq!(c.risk, Risk::Normal);
+        assert_eq!(c.summary, "Connect Bluetooth device 'x'");
+        let blank = DeviceArgs { device: " ".into() };
+        assert!(BluetoothDisconnect.assess(&blank, &ctx).is_err());
         assert_eq!(
             BluetoothUnpair.assess(&a, &ctx).unwrap().risk,
             Risk::Dangerous
