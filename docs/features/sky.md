@@ -19,14 +19,14 @@ background research is in [research/sky.md](../research/sky.md).
 | Put the result elsewhere | **Insert below** (keeps your text and adds the result after it) or **Copy** |
 | Undo a replacement | **Undo** in the overlay (sends Ctrl+Z to the app), or Ctrl+Z yourself: Replace gives the app focus back, which usually closes the overlay |
 | Ask about the selection | Type a question and press Enter. With text selected and **Let it use the app** off, WinAssist answers or transforms; it only replaces your text if the model explicitly says so and you press Replace |
-| Have WinAssist do something in the app | Turn on **Let it use the app** (the pointer button), type the task ("turn on dark mode", "fill the form with …"), press Enter |
+| Have WinAssist do something in the app | Turn on **Let it use the app**, type the task ("turn on dark mode", "fill the form with …"), press Enter |
 | Stop it | **Esc** in the overlay, the red stop button, or **Ctrl+Alt+Esc** from anywhere |
-| Continue in the main window | The speech bubble (**Open in chat**) moves the conversation into the chat window |
+| Continue in the main window | **Open in chat** moves the conversation into the chat window |
 | Close | Esc (when idle), click elsewhere, or press Ctrl+Alt+Space again |
 
-The chips at the top show what will be sent with your prompt: the app
-(always), the selected text, and optionally the window outline (**Window +**).
-Click × on a chip to leave it out.
+The painted cells at the top show what will be sent with your prompt: the app
+(always), the selected text, and optionally the window outline (**+ Whole window**).
+Click a cell to leave it out, or to add it back.
 
 ![Fix grammar result](../screenshots/sky/02-fix-grammar.png)
 

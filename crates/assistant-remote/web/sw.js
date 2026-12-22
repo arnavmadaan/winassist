@@ -1,7 +1,7 @@
 // Minimal service worker: makes the app installable. Network first, so a new
 // WinAssist version is picked up immediately; the shell is cached for offline open.
-const CACHE = "winassist-shell-v6";
-const SHELL = ["./", "index.html", "style.css", "app.js", "settings.js", "control.js", "voice.js", "mic-worklet.js", "vendor/nacl-fast.min.js", "vendor/archivo.woff2", "vendor/icons.woff2", "icon-192.png"];
+const CACHE = "winassist-shell-v7";
+const SHELL = ["./", "index.html", "style.css", "app.js", "settings.js", "control.js", "voice.js", "mic-worklet.js", "vendor/nacl-fast.min.js", "vendor/archivo.woff2", "vendor/wall.jpg", "vendor/mark.png", "icon-192.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {

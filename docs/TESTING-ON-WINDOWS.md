@@ -79,7 +79,7 @@ On a real PC and phone:
 Automated on `windows-latest` (`tools/ui-smoke/overlay.ps1`, part of the UI
 smoke workflow): `screen_probe` reads Notepad through UI Automation (window,
 selection, outline, screenshot); Ctrl+Alt+Space over Notepad opens the overlay
-with the selection chip; Fix grammar → Replace rewrites Notepad's text, read
+with the selected text shown; Fix grammar → Replace rewrites Notepad's text, read
 back with `WM_GETTEXT`; Undo restores it. `cargo test` also runs the UIA
 thread's hang and panic tests. Linux: `tools/ui-smoke/overlay-linux.sh`
 drives the real app against the mock backend.

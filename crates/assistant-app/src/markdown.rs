@@ -139,13 +139,15 @@ fn job(ui: &Ui, text: &str, size: f32, color: Color32) -> LayoutJob {
             match (bold, code) {
                 (_, true) => FontId::monospace(size - 1.5),
                 (true, _) => semi(size),
+                // Short results are set large, and large type is heavy.
+                _ if size > 20.0 => semi(size),
                 _ => FontId::proportional(size),
             },
             color,
         );
-        f.line_height = Some(size * 1.45);
+        f.line_height = Some(size * if size > 20.0 { 1.2 } else { 1.42 });
         if code {
-            f.background = p.raised;
+            f.background = p.field;
         }
         j.append(s, 0.0, f);
     }
@@ -158,7 +160,7 @@ pub fn show(ui: &mut Ui, text: &str, size: f32) {
     for (i, b) in blocks(text).iter().enumerate() {
         match b {
             Block::Text(t) => {
-                let j = job(ui, t, size, p.text);
+                let j = job(ui, t, size, p.ink);
                 ui.add(egui::Label::new(j).wrap());
             }
             Block::Heading(t) => {
@@ -166,21 +168,21 @@ pub fn show(ui: &mut Ui, text: &str, size: f32) {
                     ui.add_space(4.0);
                 }
                 let bare = t.replace("**", "");
-                ui.label(RichText::new(bare).font(semi(size + 1.5)));
+                ui.label(RichText::new(bare).font(crate::theme::display(size + 2.0)));
             }
             Block::Item(mark, depth, t) => {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.add_space(2.0 + 16.0 * (*depth).min(4) as f32);
                     ui.label(job(ui, mark, size, p.muted));
-                    let j = job(ui, t, size, p.text);
+                    let j = job(ui, t, size, p.ink);
                     ui.add(egui::Label::new(j).wrap());
                 });
             }
             Block::Code(c) => {
                 Frame::new()
-                    .fill(p.raised)
-                    .corner_radius(8.0)
+                    .fill(p.field)
+                    .stroke(egui::Stroke::new(2.0, p.ink))
                     .inner_margin(Margin::symmetric(12, 9))
                     .show(ui, |ui| {
                         ScrollArea::horizontal()

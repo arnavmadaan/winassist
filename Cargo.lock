@@ -259,6 +259,7 @@ dependencies = [
  "cpal",
  "eframe",
  "global-hotkey",
+ "image",
  "rustls",
  "semver",
  "serde",

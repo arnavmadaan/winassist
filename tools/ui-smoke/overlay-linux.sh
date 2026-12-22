@@ -21,15 +21,15 @@ sleep 5
 shot() { import -window root "$OUT/$1.png"; }
 OW=$(xdotool search --name WinAssist | tail -1)   # the overlay (newest window)
 shot 01-overlay
-xdotool mousemove 235 114 click 1; sleep 2; shot 02-fix-grammar      # Fix grammar
-xdotool mousemove 48 431 click 1; sleep 2; shot 03-replaced          # Replace
+xdotool mousemove 63 127 click 1; sleep 2; shot 02-fix-grammar      # Fix grammar
+xdotool mousemove 60 425 click 1; sleep 2; shot 03-replaced          # Replace
 xdotool windowfocus --sync "$OW"
-xdotool mousemove 215 32 click 1; sleep 0.3
+xdotool mousemove 215 34 click 1; sleep 0.3
 xdotool type --window "$OW" --delay 30 "turn on dark mode"
-xdotool mousemove 345 431 click 1; sleep 0.3                         # Let it use the app
-xdotool mousemove 527 32 click 1; sleep 4; shot 04-agent             # Send
-xdotool mousemove 215 32 click 1; sleep 0.3
+xdotool mousemove 100 473 click 1; sleep 0.3                         # Let it use the app
+xdotool mousemove 526 34 click 1; sleep 4; shot 04-agent             # Send
+xdotool mousemove 215 34 click 1; sleep 0.3
 xdotool type --window "$OW" --delay 30 "clear the inbox"
-xdotool mousemove 527 32 click 1; sleep 4; shot 05-approval
+xdotool mousemove 526 34 click 1; sleep 4; shot 05-approval
 xdotool key --window "$OW" Escape; sleep 2; shot 06-denied
 grep -E "sky\." "$TMPH/.config/WinAssist/winassist.log" || true

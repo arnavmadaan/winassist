@@ -8,6 +8,20 @@
 - `demo -- <port> --tunnel` runs the demo server over a real quick tunnel.
 - The Windows phone test falls back to Wi-Fi mode after two minutes and now
   prints a warning when it does, because that run says nothing about the tunnel.
+## 2026-12-22 · Brutalist redesign
+
+**Done**
+- New look for the chat, approvals, alarms, Settings, pairing, the update bar,
+  the pop-up and the phone page: [features/look.md](features/look.md), ADR-058.
+  What the app does is unchanged.
+- The pop-up is 500 high with content (was 460); its result buttons have a row
+  of their own. Windows 11 no longer rounds its corners.
+
+**Verified:** unit tests, and Linux runs of the chat (light and dark), pop-up,
+voice and phone page, including 400 px wide and 1280 px wide windows. The
+Windows checks run in CI.
+
+**Not verified:** a real phone, Windows 10, high-contrast mode.
 
 ## 2026-12-22 · New look
 
