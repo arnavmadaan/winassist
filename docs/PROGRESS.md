@@ -15,6 +15,27 @@
 
 **Not verified**: a real phone, Windows 10, high-contrast mode.
 
+## 2026-12-22 · Voice input
+
+**Built**
+- Speak instead of typing in the chat window, the on-screen assistant and the
+  phone page, plus a talk hotkey (Ctrl+Alt+V) that works in any app. DeepSeek
+  (same key as chat), OpenAI, Groq or a custom server. ADR-042..044, see
+  [features/voice.md](features/voice.md).
+- A prompt over selected text that is really a command now runs as an agent
+  task instead of being answered as a question about the text.
+
+**Fixed**
+- The phone page could not send messages above roughly 100 KB: base64 encoding
+  spread the whole array into one call. This also affected real photos sent as
+  wallpaper.
+
+**Verified on `windows-latest`** (`tools/voice-smoke/run.ps1`): speech played
+into a virtual microphone, transcribed by Whisper, turned Windows dark from the
+chat window and was heard by the on-screen assistant.
+
+**Not verified:** live DeepSeek, OpenAI and Groq speech, a physical microphone.
+
 ## 2026-12-22 · Operate the whole PC from the phone
 
 **Built**
@@ -37,20 +58,6 @@ task, an approval and Sky against the real app with the pretend mail window) and
 the "Phone access" step of the Windows UI smoke run (Notepad).
 
 **Not verified**: a real phone, two real monitors, live models.
-## 2026-12-22 · Voice input
-
-**Built**
-- Speak instead of typing in the chat window, the on-screen assistant and the
-  phone page, plus a talk hotkey (Ctrl+Alt+V) that works in any app. DeepSeek
-  (same key as chat), OpenAI, Groq or a custom server. ADR-042..044, see
-  [features/voice.md](features/voice.md).
-- A prompt over selected text that is really a command now runs as an agent
-  task instead of being answered as a question about the text.
-
-**Fixed**
-- The phone page could not send messages above roughly 100 KB: base64 encoding
-  spread the whole array into one call. This also affected real photos sent as
-  wallpaper.
 
 ## 2026-12-22 · Release groundwork: permanent address, updates, signing
 

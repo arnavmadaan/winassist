@@ -327,6 +327,7 @@ or opens the wrong thing. The browser's own panning also cancelled drags.
 and skips frames identical to the last. 8 frames a second at most.
 **Why:** on a slow link frames queued up in the tunnel and the picture fell
 seconds behind the taps. An idle screen now costs no data.
+
 ## ADR-042 · Cloud speech recognition with the user's key, sent as WAV (2026-12-22)
 **Choice:** transcribe with DeepSeek, OpenAI, Groq or an OpenAI-compatible
 server. All audio is 16 kHz mono 16-bit WAV.

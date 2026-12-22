@@ -113,17 +113,16 @@ $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set
 # Speak into the phone (browser microphone fed by a WAV) over the same tunnel;
 # Whisper transcribes on the PC side. Browsers need https for the microphone,
 # so there is nothing to test in LAN mode.
-$code3 = 0
+$code4 = 0
 $say = Join-Path $env:TEMP "voice-say.wav"
 if ($mode -eq "cloudflare" -and (Test-Path $say)) {
   $sayPhone = Join-Path $env:TEMP "voice-say-phone.wav"
   python tools\voice-smoke\pad.py $say $sayPhone 1 4
   $stt = Start-Process python -ArgumentList "-u", "tools\voice-smoke\stt_server.py", "--whisper", "base.en" -RedirectStandardOutput "$env:TEMP\stt-phone.log" -PassThru -WindowStyle Hidden
   for ($i = 0; $i -lt 90 -and -not ((Get-Content "$env:TEMP\stt-phone.log" -ErrorAction SilentlyContinue) -match "READY"); $i++) { Start-Sleep -Seconds 1 }
-  Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
   $env:EXPECT_APPROVAL = "1"  # the settings test turned on "ask before every change"
-  node tools\voice-smoke\phone-voice.cjs (Get-Content $link -Raw) $sayPhone $Out
-  $code3 = $LASTEXITCODE
+  node tools\voice-smoke\phone-voice.cjs (NewLink) $sayPhone $Out
+  $code4 = $LASTEXITCODE
   Get-Content "$env:TEMP\stt-phone.log"
   Stop-Process -Id $stt.Id -ErrorAction SilentlyContinue
 } else { Write-Host "SKIP phone voice (mode $mode)" }
@@ -132,5 +131,5 @@ Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | 
 if ($env:GITHUB_STEP_SUMMARY) { "## Phone access`n`nTransport: **$mode**. Playwright exit code: $code." | Add-Content $env:GITHUB_STEP_SUMMARY }
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
 Stop-Process -Id $mock.Id -ErrorAction SilentlyContinue
-if ($code -ne 0 -or $code2 -ne 0 -or $code3 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, control flow exit $code3, failed checks $failed"; exit 1 }
+if ($code -ne 0 -or $code2 -ne 0 -or $code3 -ne 0 -or $code4 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, control flow exit $code3, voice flow exit $code4, failed checks $failed"; exit 1 }
 if (Test-Path (Join-Path $dl 'old-installer.exe')) { Write-Host "delete approved on the phone did not happen"; exit 1 }

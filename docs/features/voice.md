@@ -66,7 +66,8 @@ phone (AudioWorklet) ─ E2E ──┘
   with pauses, noise, clicks and silence, phone upload limits.
 * `tools/voice-smoke/desktop-linux.sh`: chat and overlay on Linux, with
   `WINASSIST_MIC_WAV=<file>` as the microphone.
-* `tools/voice-smoke/phone-voice.cjs`: phone page with Chromium's fake microphone.
+* `tools/voice-smoke/phone-voice.cjs`: the chat box and the live screen's task box on
+  the phone page, with Chromium's fake microphone.
 * `tools/voice-smoke/run.ps1` (Windows CI): Windows text-to-speech is played
   into a virtual sound card, recorded through WASAPI, transcribed by Whisper
   and acted on. It also checks the messages for a missing microphone and for one

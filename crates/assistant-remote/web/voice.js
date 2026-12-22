@@ -72,6 +72,7 @@
     button.classList.toggle("busy", state === "busy");
     button.setAttribute("aria-label", state === "listening" ? "Stop listening" : "Speak");
     const bar = $("voiceBar");
+    if (state) button.parentElement.before(bar); // next to the box being spoken into
     bar.classList.toggle("hidden", !state);
     $("voiceText").textContent = text || "";
     $("voiceLevel").classList.toggle("hidden", state !== "listening");
@@ -155,8 +156,10 @@
     });
   };
   $("voiceCancel").onclick = cancel;
+  window.cancelVoice = cancel;
   // Don't keep listening in the background.
   document.addEventListener("visibilitychange", () => { if (document.hidden && rec) cancel(); });
 
-  attachVoice($("micBtn"), $("input"), () => { if ($("sendBtn").textContent !== "Stop") submit(); });
+  attachVoice($("micBtn"), $("input"), () => { if (!busy) submit(); });
+  attachVoice($("taskMic"), $("taskInput"), () => { if (!busy) $("taskGo").click(); });
 })();

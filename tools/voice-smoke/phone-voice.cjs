@@ -71,6 +71,15 @@ fs.mkdirSync(out, { recursive: true });
     if ((await page.locator(".msg.user").count()) !== n) throw new Error("half-typed text was sent");
     await page.fill("#input", "");
   });
+  await step("speak a task on the live screen", async () => {
+    await page.click("#screenBtn");
+    await page.click("#taskMic"); await page.waitForSelector("#taskMic.listening", { timeout: 15000 });
+    await page.waitForSelector("#askPane #voiceBar:not(.hidden)");
+    await shot("phone-3-live-screen");
+    await idle();
+    await page.waitForFunction((n) => document.querySelectorAll(".msg.user").length > n, before + 1, { timeout: 15000 });
+    await shot("phone-4-live-screen-sent");
+  });
   await browser.close();
   if (errors.length) { console.error("page errors:\n" + errors.join("\n")); process.exit(1); }
   console.log("phone voice passed");
