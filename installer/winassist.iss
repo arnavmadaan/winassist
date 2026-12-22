@@ -29,6 +29,8 @@ AppPublisherURL=https://github.com/arnavmadaan/winassist
 DefaultDirName={localappdata}\Programs\WinAssist
 DefaultGroupName=WinAssist
 DisableProgramGroupPage=yes
+LicenseFile=..\LICENSE
+InfoBeforeFile=..\PRIVACY.md
 PrivilegesRequired=lowest
 OutputDir=..\target\installer
 OutputBaseFilename=WinAssist-Setup-{#AppVersion}
@@ -49,7 +51,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "winassist.exe"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\PRIVACY.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; The AppUserModelID lets Windows show WinAssist's own name and icon on toasts.
