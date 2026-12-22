@@ -4,6 +4,7 @@
 use crate::llm::{ProviderKind, Reasoning};
 use crate::policy::Policy;
 use crate::screen::PixelPolicy;
+use crate::speech::VoiceConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -147,6 +148,9 @@ pub struct Config {
     pub start_at_login: bool,
     #[serde(default)]
     pub overlay: OverlayConfig,
+    /// Voice input.
+    #[serde(default)]
+    pub voice: VoiceConfig,
     /// Phone access (week 3).
     #[serde(default)]
     pub remote: RemoteSettings,
@@ -224,6 +228,7 @@ impl Default for Config {
             close_to_tray: true,
             start_at_login: false,
             overlay: OverlayConfig::default(),
+            voice: VoiceConfig::default(),
             remote: RemoteSettings::default(),
             updates: UpdateSettings::default(),
         }
@@ -283,6 +288,7 @@ mod tests {
         assert_eq!(c.remote.port, 18765);
         assert!(c.updates.automatic);
         assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
+        assert_eq!(c.voice, VoiceConfig::default());
         assert!(c.provider.supports_images());
     }
 

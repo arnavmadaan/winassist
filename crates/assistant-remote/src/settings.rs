@@ -1,9 +1,12 @@
 //! The phone Settings screen: applying a settings change sent from a phone,
 //! and storing a wallpaper picture sent from a phone.
 
-use crate::protocol::{ConfigUpdate, ConfigView, MAX_WALLPAPER_BYTES, ProviderInfo, ToolInfo};
+use crate::protocol::{
+    ConfigUpdate, ConfigView, MAX_WALLPAPER_BYTES, ProviderInfo, ToolInfo, VoiceView,
+};
 use assistant_core::config::Config;
 use assistant_core::llm::ProviderKind;
+use assistant_core::speech::{self, SpeechService};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
@@ -22,7 +25,8 @@ pub fn providers() -> Vec<ProviderInfo> {
         .collect()
 }
 
-pub fn view(cfg: &Config, has_key: bool, tools: &[ToolInfo]) -> ConfigView {
+/// `voice_status`: which speech service is ready, or what is missing.
+pub fn view(cfg: &Config, has_key: bool, voice_status: String, tools: &[ToolInfo]) -> ConfigView {
     ConfigView {
         provider: cfg.provider.clone(),
         has_key,
@@ -36,6 +40,15 @@ pub fn view(cfg: &Config, has_key: bool, tools: &[ToolInfo]) -> ConfigView {
         close_to_tray: cfg.close_to_tray,
         start_at_login: cfg.start_at_login,
         remote: cfg.remote.clone(),
+        voice: VoiceView {
+            service: cfg.voice.service,
+            auto_send: cfg.voice.auto_send,
+            services: SpeechService::ALL
+                .iter()
+                .map(|s| (*s, s.label().to_string()))
+                .collect(),
+            status: voice_status,
+        },
         tools: tools.to_vec(),
     }
 }
@@ -97,8 +110,33 @@ impl ConfigUpdate {
         if let Some(on) = self.start_at_login {
             cfg.start_at_login = on;
         }
+        if let Some(v) = &self.voice {
+            if v.service != cfg.voice.service {
+                // An address or model typed for another service doesn't carry over.
+                cfg.voice.base_url.clear();
+                cfg.voice.model.clear();
+            }
+            cfg.voice.service = v.service;
+            cfg.voice.auto_send = v.auto_send;
+        }
         Ok(cfg)
     }
+}
+
+/// Decode a recording sent from a phone to 16 kHz mono.
+pub fn decode_phone_audio(data_b64: &str) -> Result<Vec<i16>, String> {
+    if data_b64.len() > speech::MAX_WAV_BYTES * 4 / 3 + 16 {
+        return Err("That recording is too long.".into());
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(data_b64.trim())
+        .map_err(|_| "The recording could not be read.".to_string())?;
+    let mut audio = speech::decode_wav(&bytes)?;
+    audio.truncate((speech::RATE * speech::MAX_SECONDS) as usize);
+    if audio.len() < speech::RATE as usize / 5 {
+        return Err("That was too short. Tap the microphone, speak, then pause.".into());
+    }
+    Ok(audio)
 }
 
 /// Decode a picture sent from a phone, re-encode it as JPEG (this drops
@@ -172,6 +210,7 @@ mod tests {
             allowed_roots: vec![],
             close_to_tray: false,
             start_at_login: None,
+            voice: None,
             api_key: None,
         }
     }
@@ -209,10 +248,35 @@ mod tests {
 
     #[test]
     fn view_hides_keys_and_lists_providers() {
-        let v = view(&Config::default(), true, &[]);
+        let v = view(&Config::default(), true, String::new(), &[]);
         assert_eq!(v.providers.len(), ProviderKind::ALL.len());
         let s = serde_json::to_string(&v).unwrap();
         assert!(!s.contains("api_key"));
+    }
+
+    #[test]
+    fn voice_update_and_phone_audio() {
+        use crate::protocol::VoiceUpdate;
+        let mut cur = Config::default();
+        cur.voice.service = SpeechService::Custom;
+        cur.voice.base_url = "http://localhost:9000/v1".into();
+        let mut u = update(&cur);
+        assert_eq!(u.apply_to(&cur, &[]).unwrap().voice, cur.voice);
+        u.voice = Some(VoiceUpdate {
+            service: SpeechService::DeepSeek,
+            auto_send: false,
+        });
+        let out = u.apply_to(&cur, &[]).unwrap().voice;
+        assert_eq!(out.service, SpeechService::DeepSeek);
+        assert!(!out.auto_send && out.base_url.is_empty());
+        assert_eq!(out.hotkey, cur.voice.hotkey);
+
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let one_second = speech::encode_wav(&vec![100; speech::RATE as usize]);
+        assert_eq!(decode_phone_audio(&b64(&one_second)).unwrap().len(), 16_000);
+        assert!(decode_phone_audio(&b64(&speech::encode_wav(&[1; 100]))).is_err());
+        assert!(decode_phone_audio("not audio!").is_err());
+        assert!(decode_phone_audio(&"A".repeat(speech::MAX_WAV_BYTES * 2)).is_err());
     }
 
     #[test]

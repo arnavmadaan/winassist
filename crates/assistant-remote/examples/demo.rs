@@ -68,6 +68,25 @@ async fn main() {
 
     let mut n = 1;
     while let Some(m) = inbox.recv().await {
+        if let PhoneMsg::Voice { req, data } = &m.msg {
+            // Stand-in for the speech service: prove the audio arrived intact.
+            let audio = assistant_remote::settings::decode_phone_audio(data);
+            let (ok, text) = match audio {
+                Ok(a) => {
+                    let peak = a.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+                    println!("VOICE samples={} peak={peak}", a.len());
+                    (true, "Switch to dark mode".to_string())
+                }
+                Err(e) => (false, e),
+            };
+            hub.publish(PcMsg::Transcript {
+                req: *req,
+                ok,
+                text,
+                send: ok,
+            });
+            continue;
+        }
         let PhoneMsg::Send { text } = m.msg else {
             if let PhoneMsg::Approve { id, allow } = m.msg
                 && let Some(r) = hub.approvals.resolve(id, allow, &m.device)

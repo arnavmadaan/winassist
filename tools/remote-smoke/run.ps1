@@ -26,7 +26,7 @@ Copy-Item target\release\*.dll (Split-Path $Exe) -ErrorAction SilentlyContinue  
 $mock = Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden
 $mode = "tunnel"
 foreach ($transport in @("cloudflare", "lan")) {
-  "{""provider"":{""kind"":""custom"",""base_url"":""http://127.0.0.1:18090/v1"",""model"":""scripted-test-model"",""reasoning"":""off""},""remote"":{""enabled"":true,""transport"":""$transport"",""port"":18766,""allow_control"":true}}" | Set-Content (Join-Path $cfgDir "config.json")
+  "{""provider"":{""kind"":""custom"",""base_url"":""http://127.0.0.1:18090/v1"",""model"":""scripted-test-model"",""reasoning"":""off""},""voice"":{""service"":""custom"",""base_url"":""http://127.0.0.1:18091/v1""},""remote"":{""enabled"":true,""transport"":""$transport"",""port"":18766,""allow_control"":true}}" | Set-Content (Join-Path $cfgDir "config.json")
   $link = Join-Path $env:TEMP "pair-link.txt"; Remove-Item $link -ErrorAction SilentlyContinue
   $env:WINASSIST_DEV_PAIR_LINK_FILE = $link
   $app = Start-Process $Exe -PassThru
@@ -109,6 +109,24 @@ if ($env:GITHUB_STEP_SUMMARY) {
   $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" | Add-Content $env:GITHUB_STEP_SUMMARY }
 }
 $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set-Content (Join-Path $Out "settings-checks.md")
+
+# Speak into the phone (browser microphone fed by a WAV) over the same tunnel;
+# Whisper transcribes on the PC side. Browsers need https for the microphone,
+# so there is nothing to test in LAN mode.
+$code3 = 0
+$say = Join-Path $env:TEMP "voice-say.wav"
+if ($mode -eq "cloudflare" -and (Test-Path $say)) {
+  $sayPhone = Join-Path $env:TEMP "voice-say-phone.wav"
+  python tools\voice-smoke\pad.py $say $sayPhone 1 4
+  $stt = Start-Process python -ArgumentList "-u", "tools\voice-smoke\stt_server.py", "--whisper", "base.en" -RedirectStandardOutput "$env:TEMP\stt-phone.log" -PassThru -WindowStyle Hidden
+  for ($i = 0; $i -lt 90 -and -not ((Get-Content "$env:TEMP\stt-phone.log" -ErrorAction SilentlyContinue) -match "READY"); $i++) { Start-Sleep -Seconds 1 }
+  Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+  $env:EXPECT_APPROVAL = "1"  # the settings test turned on "ask before every change"
+  node tools\voice-smoke\phone-voice.cjs (Get-Content $link -Raw) $sayPhone $Out
+  $code3 = $LASTEXITCODE
+  Get-Content "$env:TEMP\stt-phone.log"
+  Stop-Process -Id $stt.Id -ErrorAction SilentlyContinue
+} else { Write-Host "SKIP phone voice (mode $mode)" }
 
 Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | Select-Object -Last 25
 if ($env:GITHUB_STEP_SUMMARY) { "## Phone access`n`nTransport: **$mode**. Playwright exit code: $code." | Add-Content $env:GITHUB_STEP_SUMMARY }

@@ -30,8 +30,14 @@
   <p class="muted">The code works once and expires after 5 minutes. Everything between this phone and your PC is end-to-end encrypted.</p>
 </section>
 
+<div id="voiceBar" class="hidden" role="status">
+  <span id="voiceText"></span>
+  <meter id="voiceLevel" min="0" max="1" class="hidden"></meter>
+  <button id="voiceCancel">Cancel</button>
+</div>
 <footer id="composer">
   <textarea id="input" rows="1" placeholder="Ask WinAssist…" disabled></textarea>
+  <button id="micBtn" class="mic" aria-label="Speak" disabled><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1a7 7 0 0 0 6-6.9h-2Z"/></svg></button>
   <button id="sendBtn" disabled>Send</button>
 </footer>
 
@@ -147,6 +153,13 @@
       <div class="field col"><span>API key <b id="cfgKeyState"></b></span><input id="cfgKey" type="password" placeholder="Paste a new key to replace it" autocomplete="off"></div>
     </div>
     <div class="card">
+      <h2>Voice</h2>
+      <div class="field"><span>Speech recognition</span><select id="cfgVoice"></select></div>
+      <label class="field"><span>Send as soon as I stop talking</span><input type="checkbox" id="cfgVoiceSend"></label>
+      <div class="muted" id="cfgVoiceState"></div>
+      <div class="muted">Groq and custom speech servers are set up on the PC, in Settings › Voice.</div>
+    </div>
+    <div class="card">
       <h2>Safety</h2>
       <label class="field"><span>Ask before risky actions only</span><input type="radio" name="confirm" value="dangerous_only" id="cfgDanger"></label>
       <label class="field"><span>Ask before every change</span><input type="radio" name="confirm" value="all_changes" id="cfgAll"></label>
@@ -177,5 +190,6 @@
 <script src="app.js"></script>
 <script src="settings.js"></script>
 <script src="control.js"></script>
+<script src="voice.js"></script>
 </body>
 </html>

@@ -327,6 +327,29 @@ or opens the wrong thing. The browser's own panning also cancelled drags.
 and skips frames identical to the last. 8 frames a second at most.
 **Why:** on a slow link frames queued up in the tunnel and the picture fell
 seconds behind the taps. An idle screen now costs no data.
+## ADR-042 · Cloud speech recognition with the user's key, sent as WAV (2026-12-22)
+**Choice:** transcribe with DeepSeek, OpenAI, Groq or an OpenAI-compatible
+server. All audio is 16 kHz mono 16-bit WAV.
+**Why:** DeepSeek, the default chat provider, now has a speech API, so voice
+works with the key people already saved. WAV is the one format all of them
+accept, which avoids an Opus encoder on the PC and format differences between
+phone browsers (30 s is under 1 MB). A bundled Whisper would add a model
+download and a C++ toolchain; a local server can be used through *Custom*.
+
+## ADR-043 · Press to talk, stop on silence, send at once (2026-12-22)
+**Choice:** recording starts only from a click or hotkey, ends after a pause,
+and the text is sent without a second confirmation (can be turned off).
+**Why:** hands-free is the point of voice, and dangerous actions still need a
+click. A wake word would mean an always-open microphone.
+**Consequences:** a misheard harmless request runs; it is visible in the chat
+and can be stopped. Half-typed text is never sent.
+
+## ADR-044 · Phones send audio to the PC, not to the speech service (2026-12-22)
+**Choice:** the phone page records and sends the WAV over the encrypted
+session; the PC transcribes.
+**Why:** API keys stay on the PC, and it behaves the same in every browser. The
+browsers' built-in speech recognition is missing or unreliable in some and
+sends audio to the browser vendor.
 
 ## ADR-045 · Permanent phone address through Tailscale Funnel or a named tunnel (2026-12-22)
 **Choice:** offer Tailscale Funnel (free, no domain) and a Cloudflare named

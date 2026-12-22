@@ -8,6 +8,7 @@
 //! ui still runs, because eframe keeps painting a root whose child viewport is
 //! visible; the first frame is requested with `RequestPaintWhileHidden`.
 
+use crate::voice::{Target, Voice};
 use crate::worker::{Command, OverlayEvent};
 use assistant_core::AgentEvent;
 use assistant_core::agent::ConfirmRequest;
@@ -278,6 +279,8 @@ impl Overlay {
                     note.unwrap_or_else(|| "Pasted into the app.".into())
                 }));
             }
+            // Handled by the app, which can send commands.
+            OverlayEvent::NeedsAgent { .. } => {}
             OverlayEvent::Notice(n) => self.items.push(OItem::Notice(n)),
             OverlayEvent::MovedToChat => {}
         }
@@ -385,7 +388,12 @@ impl Overlay {
     }
 
     /// Call from `App::ui` every frame. Returns true if "Open in chat" was clicked.
-    pub fn show(&mut self, ctx: &egui::Context, cmd: &mpsc::UnboundedSender<Command>) -> bool {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        cmd: &mpsc::UnboundedSender<Command>,
+        mut voice: Option<&mut Voice>,
+    ) -> bool {
         if let Some(since) = self.pending
             && since.elapsed() >= OPEN_DEADLINE
         {
@@ -407,12 +415,21 @@ impl Overlay {
         }
         let mut to_chat = false;
         ctx.show_viewport_immediate(Self::viewport_id(), builder, |ui, _class| {
-            to_chat = self.ui(ui, cmd);
+            to_chat = self.ui(ui, cmd, voice.as_deref_mut());
         });
         to_chat
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) -> bool {
+    /// `voice` is `None` when voice input is off.
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &mpsc::UnboundedSender<Command>,
+        mut voice: Option<&mut Voice>,
+    ) -> bool {
+        let listening = voice
+            .as_ref()
+            .is_some_and(|v| v.active_for(Target::Overlay));
         self.frames += 1;
         if self.frames == 1 {
             ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
@@ -437,7 +454,11 @@ impl Overlay {
             return false;
         }
         if esc {
-            if self.busy {
+            if listening {
+                if let Some(v) = voice.as_deref_mut() {
+                    v.cancel();
+                }
+            } else if self.busy {
                 // Stop wins over any open approval: deny it too.
                 for (_, tx) in self.confirms.drain(..) {
                     let _ = tx.send(false);
@@ -450,7 +471,12 @@ impl Overlay {
                 return false;
             }
         }
-        if self.had_focus && focused == Some(false) && !self.busy && self.confirms.is_empty() {
+        if self.had_focus
+            && focused == Some(false)
+            && !self.busy
+            && !listening
+            && self.confirms.is_empty()
+        {
             self.close(cmd, false);
             return false;
         }
@@ -464,7 +490,10 @@ impl Overlay {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             self.chips_row(ui);
             ui.separator();
-            self.prompt_row(ui, cmd);
+            self.prompt_row(ui, cmd, voice.as_deref_mut());
+            if let Some(v) = voice {
+                v.status(ui, Target::Overlay);
+            }
             self.quick_row(ui, cmd);
             ui.separator();
             self.approval(ui);
@@ -567,9 +596,54 @@ impl Overlay {
         }
     }
 
-    fn prompt_row(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
+    /// Text from the microphone: send it, or leave it in the box to check.
+    pub fn spoken(&mut self, text: String, send: bool, cmd: &mpsc::UnboundedSender<Command>) {
+        let fresh = self.input.trim().is_empty();
+        if !fresh && !self.input.ends_with(' ') {
+            self.input.push(' ');
+        }
+        self.input.push_str(&text);
+        if send && fresh && !self.busy && self.confirms.is_empty() {
+            self.submit(cmd);
+        }
+    }
+
+    /// Run `text` as an agent task (it was already shown as the user's prompt).
+    pub fn run_as_agent(&mut self, text: String, cmd: &mpsc::UnboundedSender<Command>) {
+        // Stopped or closed while the model was deciding.
+        if !self.turn_open {
+            return;
+        }
+        let _ = cmd.send(Command::OverlaySend {
+            text,
+            chips: self.chips,
+            agent: true,
+        });
+    }
+
+    fn submit(&mut self, cmd: &mpsc::UnboundedSender<Command>) {
+        let text = self.input.trim().to_string();
+        self.items.push(OItem::User(text.clone()));
+        self.input.clear();
+        self.busy = true;
+        self.turn_open = true;
+        self.result = None;
+        let _ = cmd.send(Command::OverlaySend {
+            text,
+            chips: self.chips,
+            agent: self.agent,
+        });
+    }
+
+    fn prompt_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &mpsc::UnboundedSender<Command>,
+        voice: Option<&mut Voice>,
+    ) {
         ui.horizontal(|ui| {
-            let w = ui.available_width() - 130.0;
+            let mic = if voice.is_some() { 38.0 } else { 0.0 };
+            let w = ui.available_width() - 130.0 - mic;
             let edit = ui.add_sized(
                 [w, 28.0],
                 TextEdit::singleline(&mut self.input).hint_text("Ask or tell WinAssist…"),
@@ -578,6 +652,9 @@ impl Overlay {
                 edit.request_focus();
             }
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if let Some(v) = voice {
+                v.button(ui, Target::Overlay, egui::vec2(32.0, 28.0));
+            }
             ui.checkbox(&mut self.agent, "Agent")
                 .on_hover_text("Let WinAssist operate the app (read the window, click, type). Without it, a prompt over selected text just transforms or answers.");
             if self.busy {
@@ -585,17 +662,7 @@ impl Overlay {
                     let _ = cmd.send(Command::OverlayStop);
                 }
             } else if (ui.button("Send").clicked() || enter) && !self.input.trim().is_empty() {
-                let text = self.input.trim().to_string();
-                self.items.push(OItem::User(text.clone()));
-                self.input.clear();
-                self.busy = true;
-                self.turn_open = true;
-                self.result = None;
-                let _ = cmd.send(Command::OverlaySend {
-                    text,
-                    chips: self.chips,
-                    agent: self.agent,
-                });
+                self.submit(cmd);
             }
         });
     }

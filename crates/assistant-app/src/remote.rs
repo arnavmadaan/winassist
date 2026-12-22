@@ -146,7 +146,14 @@ impl Remote {
     pub fn config_view(&self) -> ConfigView {
         let cfg = self.config();
         let has_key = crate::secrets::get(cfg.provider.kind).is_some();
-        assistant_remote::settings::view(&cfg, has_key, &self.tools.lock().unwrap())
+        let voice = match cfg
+            .voice
+            .resolve(cfg.provider.kind, crate::secrets::get_speech)
+        {
+            Ok(t) => format!("Ready: recordings go to {}.", t.service.label()),
+            Err(e) => e,
+        };
+        assistant_remote::settings::view(&cfg, has_key, voice, &self.tools.lock().unwrap())
     }
 
     /// Remember the saved settings and, when `changed_by` is set, tell the phones.
@@ -384,6 +391,22 @@ pub async fn bridge(
                     args,
                     device,
                 });
+            }
+            PhoneMsg::Voice { req, data } => {
+                match assistant_remote::settings::decode_phone_audio(&data) {
+                    Ok(audio) => {
+                        let _ = cmd.send(Command::Transcribe {
+                            audio,
+                            reply: crate::voice::TranscriptTo::Phone { req },
+                        });
+                    }
+                    Err(text) => hub.publish(PcMsg::Transcript {
+                        req,
+                        ok: false,
+                        text,
+                        send: false,
+                    }),
+                }
             }
             PhoneMsg::Wallpaper { req, data, style } => {
                 let dir = remote.data_dir.join("wallpapers");

@@ -60,7 +60,8 @@ class H(http.server.BaseHTTPRequestHandler):
             # Overlay quick action (Rewrite / Fix grammar / ...): no tools, plain text back.
             msg = reply(quick(str(last["content"])))
         elif "<selection app=" in str(last.get("content")) and not body.get("tools"):
-            msg = reply(json.dumps({"mode": "answer", "text": "This asks for the report by tomorrow."}))
+            act = "dark mode" in str(last["content"]).split("<selection", 1)[0].lower()
+            msg = reply(json.dumps({"mode": "act"} if act else {"mode": "answer", "text": "This asks for the report by tomorrow."}))
         elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] == "screen_snapshot":
             # Overlay agent: find the Dark mode toggle in the outline and flip it.
             outline = json.loads(last["content"]).get("outline", "")

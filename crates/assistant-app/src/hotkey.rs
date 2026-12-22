@@ -1,5 +1,5 @@
-//! Global hotkeys (Windows): summon the overlay (default Ctrl+Alt+Space) and
-//! stop a running overlay task (default Ctrl+Alt+Esc).
+//! Global hotkeys (Windows): summon the overlay (default Ctrl+Alt+Space), stop
+//! a running overlay task (default Ctrl+Alt+Esc) and talk (default Ctrl+Alt+V).
 //!
 //! `global-hotkey` registers with `RegisterHotKey` on the thread that runs the
 //! winit event loop, so this must be created on the UI thread. The event
@@ -19,12 +19,18 @@ pub enum Hit {
         at: std::time::Instant,
     },
     Stop,
+    /// Talk pressed; same details as `Summon`.
+    Voice {
+        hwnd: u64,
+        at: std::time::Instant,
+    },
 }
 
 pub struct Hotkeys {
     mgr: GlobalHotKeyManager,
     summon: Option<HotKey>,
     stop: Option<HotKey>,
+    voice: Option<HotKey>,
     pub rx: mpsc::Receiver<(u32, u64, std::time::Instant)>,
     /// Shown in Settings when registration failed.
     pub error: Option<String>,
@@ -36,7 +42,13 @@ pub fn parse(s: &str) -> Result<HotKey, String> {
 }
 
 impl Hotkeys {
-    pub fn new(ctx: eframe::egui::Context, summon: &str, stop: &str) -> Result<Self, String> {
+    /// `voice` may be empty (no talk hotkey).
+    pub fn new(
+        ctx: eframe::egui::Context,
+        summon: &str,
+        stop: &str,
+        voice: &str,
+    ) -> Result<Self, String> {
         let mgr = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
@@ -54,17 +66,21 @@ impl Hotkeys {
             mgr,
             summon: None,
             stop: None,
+            voice: None,
             rx,
             error: None,
         };
-        h.set(summon, stop);
+        h.set(summon, stop, voice);
         Ok(h)
     }
 
-    /// (Re-)register both hotkeys. Errors (e.g. another app owns the combo)
+    /// (Re-)register the hotkeys. Errors (e.g. another app owns the combo)
     /// are kept in `error`.
-    pub fn set(&mut self, summon: &str, stop: &str) {
-        for k in [self.summon.take(), self.stop.take()].into_iter().flatten() {
+    pub fn set(&mut self, summon: &str, stop: &str, voice: &str) {
+        for k in [self.summon.take(), self.stop.take(), self.voice.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = self.mgr.unregister(k);
         }
         let mut errors = vec![];
@@ -82,6 +98,15 @@ impl Hotkeys {
             },
             Err(e) => errors.push(e),
         }
+        if !voice.trim().is_empty() {
+            match parse(voice) {
+                Ok(k) => match self.mgr.register(k) {
+                    Ok(()) => self.voice = Some(k),
+                    Err(e) => errors.push(format!("{voice} is already in use ({e})")),
+                },
+                Err(e) => errors.push(e),
+            }
+        }
         self.error = (!errors.is_empty()).then(|| errors.join("; "));
         if let Some(e) = &self.error {
             tracing::warn!("hotkeys: {e}");
@@ -95,6 +120,8 @@ impl Hotkeys {
                 out.push(Hit::Summon { hwnd, at });
             } else if self.stop.is_some_and(|k| k.id() == id) {
                 out.push(Hit::Stop);
+            } else if self.voice.is_some_and(|k| k.id() == id) {
+                out.push(Hit::Voice { hwnd, at });
             }
         }
         out

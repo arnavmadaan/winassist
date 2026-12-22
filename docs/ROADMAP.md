@@ -10,4 +10,5 @@
 | 3+ | ~~Stable phone address~~ (done, [features/remote.md](features/remote.md#permanent-address)), H.264/WebCodecs streaming, push notifications for approvals. | Next |
 | 4 | **Sky S4–S7**: window outline, screenshots + set-of-marks, UIA actions with risk classifier, pixel fallback, hardening. Streaming responses, start at login, single instance, installer (Inno Setup, per-user). | **Sky merged (PR #1); week 4 polish done in cloud, CI installs/uninstalls on windows-latest** |
 | 4+ | Auto-update and release workflow ([features/releases.md](features/releases.md)), signing scripts. Crash reporting. | **Update and signing groundwork done; needs an update key, a public place for releases and a certificate** |
-| Later | Native Android app, voice input, custom natural-language skills, Outlook/Graph integrations. | Ideas |
+| Voice | Speak instead of typing in the chat, the on-screen assistant and the phone page ([features/voice.md](features/voice.md)). | **Done in cloud; needs a real microphone and key** |
+| Later | Native Android app, custom natural-language skills, Outlook/Graph integrations. | Ideas |
