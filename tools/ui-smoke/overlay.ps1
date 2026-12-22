@@ -87,7 +87,7 @@ public static class W {
 "@
 function SelectAll { [W]::SelectAll((Get-Process -Id $np.Id).MainWindowHandle); Start-Sleep -Milliseconds 300 }
 function NotepadText { [W]::EditText((Get-Process -Id $np.Id).MainWindowHandle) }
-# The overlay: a top-level "WinAssist" window about 560x460 logical pixels.
+# The overlay: a top-level "WinAssist" window 560 logical pixels wide and up to 460 high.
 function OverlayRect {
   $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, "WinAssist")
   foreach ($w in $Root.FindAll([System.Windows.Automation.TreeScope]::Children, $c)) {
@@ -98,7 +98,7 @@ function OverlayRect {
 }
 # egui doesn't publish an AccessKit tree for the overlay's (immediate) viewport,
 # so buttons are pressed by position: offsets measured on the Linux run at 100% scale.
-$Offsets = @{ "Fix grammar" = @(188, 93); "Replace" = @(42, 430); "Undo" = @(247, 430) }
+$Offsets = @{ "Fix grammar" = @(235, 114); "Replace" = @(48, 431); "Undo" = @(305, 431) }
 function PressAt($name) {
   $r = OverlayRect
   if (-not $r) { return $false }

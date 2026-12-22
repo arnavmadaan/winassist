@@ -8,7 +8,7 @@ Task Scheduler jobs. Risky actions always ask you first.
 Bring your own key: DeepSeek (default, fast and cheap), OpenAI, Anthropic
 Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 
-| Chat | Approval for risky actions | Settings / BYOK |
+| Chat | Approval for risky actions | Settings |
 |---|---|---|
 | ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
 

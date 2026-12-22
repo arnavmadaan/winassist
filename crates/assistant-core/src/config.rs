@@ -131,6 +131,17 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Light or dark windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    /// Whatever Windows is set to.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub provider: ProviderProfile,
@@ -156,6 +167,8 @@ pub struct Config {
     pub remote: RemoteSettings,
     #[serde(default)]
     pub updates: UpdateSettings,
+    #[serde(default)]
+    pub appearance: Appearance,
 }
 
 /// How the phone reaches this PC.
@@ -231,6 +244,7 @@ impl Default for Config {
             voice: VoiceConfig::default(),
             remote: RemoteSettings::default(),
             updates: UpdateSettings::default(),
+            appearance: Appearance::default(),
         }
     }
 }

@@ -251,14 +251,7 @@
     if ($("settings").classList.contains("hidden") && $("screen").classList.contains("hidden")) return;
     sheetIds.add(m.id);
     const s = $("sheet"); s.textContent = "";
-    const h = document.createElement("div"); h.className = "muted"; h.textContent = "Approve this change?";
-    const sum = document.createElement("div"); sum.className = "sum"; sum.textContent = m.summary;
-    const row = document.createElement("div"); row.className = "row";
-    const deny = document.createElement("button"); deny.textContent = "Deny";
-    const allow = document.createElement("button"); allow.textContent = "Allow"; allow.className = m.risk === "dangerous" ? "danger" : "primary";
-    deny.onclick = () => send({ t: "approve", id: m.id, allow: false });
-    allow.onclick = () => send({ t: "approve", id: m.id, allow: true });
-    row.append(deny, allow); s.append(h, sum, row); s.className = m.risk;
+    s.append(...approval(m)); s.className = m.risk;
   };
   window.settingsConfirmDone = (m) => { if (sheetIds.delete(m.id)) hideSheet(); };
   window.hideSheet = hideSheet;

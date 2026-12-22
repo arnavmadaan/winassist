@@ -108,6 +108,59 @@ function connect() {
 
 function send(m) { if (!session || ws.readyState !== 1) return toast("Not connected"); ws.send(seal(session, { n: ++sent, m })); }
 
+// ---- drawing ----
+function glyph(name) { const i = document.createElement("i"); i.className = "ic i-" + name; i.setAttribute("aria-hidden", "true"); return i; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+
+// The Markdown models use most: paragraphs, headings, lists, code, bold. Same
+// rules as the desktop (assistant-app/src/markdown.rs). Text only, never HTML.
+function inline(e, text) {
+  let at = 0;
+  for (const m of text.matchAll(/`([^`\n]+)`|\*\*(\S(?:[^\n]*?\S)??)\*\*/g)) {
+    e.append(text.slice(at, m.index), m[1] !== undefined ? el("code", "", m[1]) : el("b", "", m[2]));
+    at = m.index + m[0].length;
+  }
+  e.append(text.slice(at));
+  return e;
+}
+function rich(box, text) {
+  const out = []; let code = null, para = null, table = null;
+  const flush = () => { if (para !== null) out.push(inline(el("p"), para)); if (table !== null) out.push(el("pre", "", table)); para = table = null; };
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trimStart(); let m;
+    if (t.startsWith("```")) { if (code === null) { flush(); code = []; } else { out.push(el("pre", "", code.join("\n"))); code = null; } }
+    else if (code) code.push(line);
+    else if (!t) flush();
+    else if ((m = t.match(/^#{1,6} (.*)/))) { flush(); out.push(inline(el("h3"), m[1])); }
+    else if ((m = t.match(/^(?:[-*]|(\d{1,3}\.)) (.*)/))) {
+      flush();
+      const li = el("div", "li d" + Math.min(2, (line.length - t.length) >> 1));
+      li.append(el("span", "", m[1] || "•"), inline(el("span"), m[2])); out.push(li);
+    }
+    else if (t[0] === "|") { if (para !== null) flush(); table = table === null ? t : table + "\n" + t; }
+    else { if (table !== null) flush(); para = para === null ? line : para + "\n" + line; }
+  }
+  flush(); if (code) out.push(el("pre", "", code.join("\n"))); // still streaming
+  box.replaceChildren(...out);
+}
+
+// A failed step says why, without a mouse to hover with.
+function why(d, output) {
+  let text = output; try { text = JSON.parse(output).error || output; } catch { /* plain text */ }
+  d.querySelector("b").append(el("small", "", String(text).slice(0, 300)));
+}
+
+// Used by the card in the chat and by the sheet (settings.js).
+function approval(m) {
+  const risky = m.risk === "dangerous", ask = el("div", "ask"), row = el("div", "row");
+  ask.append(glyph(risky ? "shield-warning" : "question"), risky ? "Approve this risky action?" : "Approve this action?");
+  const deny = el("button", "", "Deny"), allow = el("button", risky ? "danger" : "primary", "Allow");
+  deny.onclick = () => send({ t: "approve", id: m.id, allow: false });
+  allow.onclick = () => send({ t: "approve", id: m.id, allow: true });
+  row.append(deny, allow);
+  return [ask, el("div", "sum", m.summary), row];
+}
+
 // ---- incoming ----
 let thinking = null;
 let live = null; // assistant bubble being streamed
@@ -115,19 +168,19 @@ function onMsg(m) {
   if (m.t !== "thinking" && thinking) { thinking.remove(); thinking = null; }
   if (m.t !== "assistant_delta" && m.t !== "assistant" && m.t !== "frame" && m.t !== "pong") live = null;
   switch (m.t) {
-    case "assistant_delta": if (live) { live.textContent += m.text; scroll(); } else live = add("msg assistant", m.text); break;
+    case "assistant_delta": if (!live) { live = add("msg assistant"); live.raw = ""; } live.raw += m.text; rich(live, live.raw); scroll(); break;
     case "hello": $("pcname").textContent = m.pc_name || "WinAssist"; break;
     case "user": { setBusy(true); const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "from " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); break; }
     case "thinking": if (!thinking) thinking = add("thinking", "Thinking…"); break;
-    case "assistant": if (live) { live.textContent = m.text; live = null; scroll(); } else add("msg assistant", m.text); break;
+    case "assistant": rich(live || add("msg assistant"), m.text); live = null; scroll(); break;
     case "tool_started": { const d = add("tool running"); const b = document.createElement("b"); b.textContent = m.summary; d.appendChild(b); tools.set(m.id, d); break; }
-    case "tool_finished": { const d = tools.get(m.id); if (d) { d.className = "tool " + (m.ok ? "ok" : "fail"); if (!m.ok) d.title = m.output; } break; }
+    case "tool_finished": { const d = tools.get(m.id); if (d) { d.className = "tool " + (m.ok ? "ok" : "fail"); if (!m.ok) why(d, m.output); } break; }
     case "tool_denied": { const d = tools.get(m.id); if (d) d.className = "tool denied"; break; }
     case "error": add("error", m.text); break;
     case "turn_done": setBusy(false); break;
     case "confirm": showConfirm(m); break;
     case "confirm_resolved": resolveConfirm(m); break;
-    case "alarm": add("msg assistant", "⏰ " + m.label); if (navigator.vibrate) navigator.vibrate(300); break;
+    case "alarm": { const d = add("alarm"); d.append(glyph("alarm"), m.label); } if (navigator.vibrate) navigator.vibrate(300); break;
     case "chat_cleared": setBusy(false); $("chat").textContent = ""; tools.clear(); confirms.clear(); break;
     case "screen_error": toast(m.text, 4000); break;
     case "transcript": if (window.onTranscript) window.onTranscript(m); break;
@@ -139,14 +192,7 @@ function onMsg(m) {
 function showConfirm(m) {
   if (confirms.has(m.id)) return;
   const d = add("confirm " + m.risk);
-  const h = document.createElement("div"); h.className = "muted"; h.textContent = "WinAssist wants to (" + m.tool + "):";
-  const s = document.createElement("div"); s.className = "sum"; s.textContent = m.summary;
-  const row = document.createElement("div"); row.className = "row";
-  const deny = document.createElement("button"); deny.textContent = "Deny";
-  const allow = document.createElement("button"); allow.textContent = "Allow"; allow.className = m.risk === "dangerous" ? "danger" : "primary";
-  deny.onclick = () => send({ t: "approve", id: m.id, allow: false });
-  allow.onclick = () => send({ t: "approve", id: m.id, allow: true });
-  row.append(deny, allow); d.append(h, s, row);
+  d.append(...approval(m)); scroll();
   confirms.set(m.id, d);
   if (window.settingsConfirm) window.settingsConfirm(m);
   if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
@@ -154,7 +200,7 @@ function showConfirm(m) {
 function resolveConfirm(m) {
   if (window.settingsConfirmDone) window.settingsConfirmDone(m);
   const d = confirms.get(m.id); if (!d) return;
-  const row = d.querySelector(".row"); if (row) row.remove();
+  const row = d.querySelector(".row"); if (row) row.remove(); d.classList.add("settled");
   const done = document.createElement("div"); done.className = "done"; done.textContent = (m.allow ? "Allowed" : "Denied") + " on " + m.by;
   d.appendChild(done);
 }
@@ -165,7 +211,7 @@ input.addEventListener("input", () => { input.style.height = "auto"; input.style
 input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); submit(); } });
 $("sendBtn").onclick = () => submit();
 let busy = false; // a task is running, whoever started it
-function setBusy(on) { busy = on; $("sendBtn").textContent = on ? "Stop" : "Send"; }
+function setBusy(on) { busy = on; $("sendBtn").textContent = on ? "Stop" : "Send"; $("sendBtn").classList.toggle("danger", on); }
 function sendTask(text) { if (!session || ws.readyState !== 1) { toast("Not connected"); return false; } send({ t: "send", text }); setBusy(true); return true; }
 function submit() {
   if (busy) { send({ t: "stop" }); return; }
@@ -173,5 +219,7 @@ function submit() {
   input.value = ""; input.style.height = "auto";
 }
 $("newBtn").onclick = () => { if (confirm("Start a new chat?")) send({ t: "new_chat" }); };
+
+for (const b of document.querySelectorAll(".idea")) b.onclick = () => { if (!busy) sendTask(b.textContent); };
 
 setInterval(() => { if (session && ws.readyState === 1) send({ t: "ping" }); }, 25000);
