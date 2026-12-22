@@ -119,7 +119,7 @@ phone (PWA, tweetnacl) ⇄ tunnel ⇄ server (axum /ws) ⇄ Hub ⇄ app bridge �
 | `hub` | broadcast to phones, bounded replay history, shared `Approvals`, inbox |
 | `server` | embedded web app with CSP, `/ws` sessions, handshake throttling, revocation checks |
 | `tunnel` | Cloudflare quick tunnel (pinned, hash-checked `cloudflared`) or LAN address |
-| `winscreen` | GDI capture with cursor, `SendInput` mouse/keyboard (Windows only) |
+| `winscreen` | GDI capture of one monitor with cursor; phone input through `assistant-screen`'s `SendInput` code (Windows only) |
 
 ## Where future weeks plug in
 
@@ -129,7 +129,10 @@ phone (PWA, tweetnacl) ⇄ tunnel ⇄ server (axum /ws) ⇄ Hub ⇄ app bridge �
   `assistant-app/src/remote.rs`; see [features/remote.md](features/remote.md).
   The agent and tools did not change: `UiSink` mirrors chat events to the
   `Hub`, and `HubConfirmer` sends each approval to the desktop dialog and all
-  phones (first answer wins). Overlay approvals stay in the desktop overlay.
+  phones (first answer wins). `OverlayConfirmer` does the same for the overlay.
+  Tasks sent from a phone get the screen tools (see below and
+  [features/phone-control.md](features/phone-control.md)); `phone_sky.rs` serves
+  the phone's Sky panel.
 * **Sky (on-screen assistant)**: see the section below and
   [features/sky.md](features/sky.md).
 
@@ -159,5 +162,9 @@ overlay.rs (egui immediate viewport) ──Command::Overlay*──▶ worker.rs 
 * `Agent::run_turn_with` takes a `TurnContext` (screen context block + images);
   tool results can attach images (`__image`) and mark themselves prunable
   (`__prunable`); old screenshots/outlines are pruned from history.
-* `Agent.tool_filter` hides screen tools from the main chat unless enabled, and
+* Chat and phone tasks use a session with `follow_foreground`: reading tools
+  look at the window in front and make it the target, actions go to the window
+  read last.
+* `Agent.tool_filter` hides screen tools from the main chat unless enabled (or
+  the task came from a phone that may control the PC), and
   hides `screen_screenshot` from text-only models.

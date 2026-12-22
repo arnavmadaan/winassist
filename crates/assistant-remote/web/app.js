@@ -39,7 +39,6 @@ function deviceName() {
 // ---- state ----
 let ws = null, session = null, sent = 0, received = 0, retry = 0;
 let pairToken = null;
-let allowControl = false, screenOn = false, lastFrameUrl = null, frameSize = [0, 0];
 const tools = new Map(), confirms = new Map();
 
 function toast(t, ms = 2500) { const e = $("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.add("hidden"), ms); }
@@ -87,7 +86,8 @@ function connect() {
       sent = 0; received = 0; handshaken = true; retry = 0;
       if (pairToken) { pairToken = null; const s = store.get(); s.paired = true; store.set(s); toast("Paired with your PC"); }
       $("chat").textContent = ""; tools.clear(); confirms.clear();
-      status("on"); enable(true);
+      status("on"); enable(true); setBusy(false);
+      if (window.onReconnected) window.onReconnected();
       return;
     }
     let env;
@@ -114,23 +114,23 @@ function onMsg(m) {
   if (m.t !== "assistant_delta" && m.t !== "assistant" && m.t !== "frame" && m.t !== "pong") live = null;
   switch (m.t) {
     case "assistant_delta": if (live) { live.textContent += m.text; scroll(); } else live = add("msg assistant", m.text); break;
-    case "hello": $("pcname").textContent = m.pc_name || "WinAssist"; allowControl = m.allow_control; $("controlLabel").classList.toggle("hidden", !allowControl); break;
-    case "user": { const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "from " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); break; }
+    case "hello": $("pcname").textContent = m.pc_name || "WinAssist"; break;
+    case "user": { setBusy(true); const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "from " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); break; }
     case "thinking": if (!thinking) thinking = add("thinking", "Thinking…"); break;
     case "assistant": if (live) { live.textContent = m.text; live = null; scroll(); } else add("msg assistant", m.text); break;
     case "tool_started": { const d = add("tool running"); const b = document.createElement("b"); b.textContent = m.summary; d.appendChild(b); tools.set(m.id, d); break; }
     case "tool_finished": { const d = tools.get(m.id); if (d) { d.className = "tool " + (m.ok ? "ok" : "fail"); if (!m.ok) d.title = m.output; } break; }
     case "tool_denied": { const d = tools.get(m.id); if (d) d.className = "tool denied"; break; }
     case "error": add("error", m.text); break;
-    case "turn_done": $("sendBtn").textContent = "Send"; break;
+    case "turn_done": setBusy(false); break;
     case "confirm": showConfirm(m); break;
     case "confirm_resolved": resolveConfirm(m); break;
     case "alarm": add("msg assistant", "⏰ " + m.label); if (navigator.vibrate) navigator.vibrate(300); break;
-    case "chat_cleared": $("chat").textContent = ""; tools.clear(); confirms.clear(); break;
-    case "frame": showFrame(m); break;
+    case "chat_cleared": setBusy(false); $("chat").textContent = ""; tools.clear(); confirms.clear(); break;
     case "screen_error": toast(m.text, 4000); break;
     case "tool_result": case "config": case "config_error": if (window.onSettingsMsg) window.onSettingsMsg(m); break;
   }
+  if (window.onControlMsg) window.onControlMsg(m); // live screen (control.js)
 }
 
 function showConfirm(m) {
@@ -161,36 +161,14 @@ const input = $("input");
 input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; });
 input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); submit(); } });
 $("sendBtn").onclick = () => submit();
+let busy = false; // a task is running, whoever started it
+function setBusy(on) { busy = on; $("sendBtn").textContent = on ? "Stop" : "Send"; }
+function sendTask(text) { if (!session || ws.readyState !== 1) { toast("Not connected"); return false; } send({ t: "send", text }); setBusy(true); return true; }
 function submit() {
-  if ($("sendBtn").textContent === "Stop") { send({ t: "stop" }); return; }
-  const text = input.value.trim(); if (!text) return;
-  send({ t: "send", text }); input.value = ""; input.style.height = "auto";
-  $("sendBtn").textContent = "Stop";
+  if (busy) { send({ t: "stop" }); return; }
+  const text = input.value.trim(); if (!text || !sendTask(text)) return;
+  input.value = ""; input.style.height = "auto";
 }
 $("newBtn").onclick = () => { if (confirm("Start a new chat?")) send({ t: "new_chat" }); };
-
-// ---- screen ----
-$("screenBtn").onclick = () => { screenOn = true; $("screen").classList.remove("hidden"); send({ t: "screen", on: true, fps: 4, max_width: Math.min(1600, Math.round(screen.width * devicePixelRatio)) }); };
-$("closeScreen").onclick = () => { screenOn = false; $("screen").classList.add("hidden"); send({ t: "screen", on: false }); };
-$("controlToggle").onchange = (e) => $("keys").classList.toggle("hidden", !e.target.checked);
-function showFrame(m) {
-  if (!screenOn) return;
-  const blob = new Blob([unb64(m.jpeg)], { type: "image/jpeg" });
-  const url = URL.createObjectURL(blob);
-  $("screenImg").src = url; if (lastFrameUrl) URL.revokeObjectURL(lastFrameUrl); lastFrameUrl = url;
-  frameSize = [m.w, m.h]; $("screenInfo").textContent = m.w + "×" + m.h;
-}
-function norm(e) { const r = $("screenImg").getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; }
-let down = null;
-$("screenImg").addEventListener("pointerdown", (e) => { if ($("controlToggle").checked) down = { p: norm(e), t: Date.now() }; });
-$("screenImg").addEventListener("pointerup", (e) => {
-  if (!down || !$("controlToggle").checked) return;
-  const [x, y] = norm(e), [x0, y0] = down.p, held = Date.now() - down.t; down = null;
-  if (Math.hypot(x - x0, y - y0) > 0.02) send({ t: "input", kind: "drag", x0, y0, x1: x, y1: y });
-  else send({ t: "input", kind: "tap", x, y, right: held > 600 });
-});
-$("screenImg").addEventListener("dblclick", (e) => { if (!$("controlToggle").checked) return; const [x, y] = norm(e); send({ t: "input", kind: "double_tap", x, y }); });
-$("typeBox").addEventListener("keydown", (e) => { if (e.key === "Enter") { const v = e.target.value; if (v) send({ t: "input", kind: "text", text: v }); e.target.value = ""; } });
-for (const b of document.querySelectorAll("#keys button")) b.onclick = () => send({ t: "input", kind: "key", key: b.dataset.key });
 
 setInterval(() => { if (session && ws.readyState === 1) send({ t: "ping" }); }, 25000);

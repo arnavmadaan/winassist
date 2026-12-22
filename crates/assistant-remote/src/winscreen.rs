@@ -1,25 +1,71 @@
 //! Windows screen capture (GDI) and remote input (SendInput) for the phone viewer.
 //!
-//! v1 captures the primary monitor with `BitBlt` (cursor drawn in), downsizes
-//! and JPEG-encodes it. Remote input moves the real mouse/keyboard, so it is
-//! only used when the user switched on "Allow control from paired phones".
+//! Captures one monitor with `BitBlt` (cursor drawn in), downsizes and
+//! JPEG-encodes it. Remote input moves the real mouse/keyboard, so it is only
+//! used when the user switched on "Allow control from paired phones".
 
-use crate::protocol::InputEvent;
+use crate::protocol::{InputEvent, MonitorInfo};
 use crate::server::{InputSink, ScreenSource};
 
+use assistant_screen::MouseButton;
+use assistant_screen::keys::{KeyCombo, KeyVerdict, check};
+use assistant_screen::win::{KeepAwake, foreground, input};
+use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
 
 pub struct GdiScreen;
 
-fn primary_size() -> (i32, i32) {
-    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+/// Monitor rectangles on the virtual desktop: primary first, then left to right.
+fn monitor_rects() -> Vec<RECT> {
+    unsafe extern "system" fn cb(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<RECT>)).push(*r) };
+        BOOL(1)
+    }
+    let mut v: Vec<RECT> = vec![];
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(cb),
+            LPARAM(&mut v as *mut Vec<RECT> as isize),
+        )
+    };
+    // The primary monitor's top-left corner is always (0, 0).
+    v.sort_by_key(|r| ((r.left, r.top) != (0, 0), r.left, r.top));
+    v
+}
+
+fn monitor_rect(i: usize) -> Result<RECT, String> {
+    let v = monitor_rects();
+    // A monitor may have been unplugged since the phone picked it.
+    v.get(i)
+        .or(v.first())
+        .copied()
+        .ok_or_else(|| "no screen is connected".into())
 }
 
 impl ScreenSource for GdiScreen {
-    fn capture(&self, max_width: u32) -> Result<(Vec<u8>, u32, u32), String> {
-        let (w, h) = primary_size();
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        monitor_rects()
+            .iter()
+            .map(|r| MonitorInfo {
+                w: (r.right - r.left) as u32,
+                h: (r.bottom - r.top) as u32,
+                primary: (r.left, r.top) == (0, 0),
+            })
+            .collect()
+    }
+
+    fn keep_awake(&self) -> Option<Box<dyn Send>> {
+        Some(Box::new(KeepAwake::start()))
+    }
+
+    fn capture(&self, monitor: usize, max_width: u32) -> Result<(Vec<u8>, u32, u32), String> {
+        let r = monitor_rect(monitor)?;
+        let (left, top) = (r.left, r.top);
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
         if w <= 0 || h <= 0 {
             return Err("no screen".into());
         }
@@ -32,7 +78,17 @@ impl ScreenSource for GdiScreen {
             let mem = CreateCompatibleDC(Some(screen));
             let bmp = CreateCompatibleBitmap(screen, w, h);
             let old = SelectObject(mem, bmp.into());
-            let r = BitBlt(mem, 0, 0, w, h, Some(screen), 0, 0, SRCCOPY | CAPTUREBLT);
+            let r = BitBlt(
+                mem,
+                0,
+                0,
+                w,
+                h,
+                Some(screen),
+                left,
+                top,
+                SRCCOPY | CAPTUREBLT,
+            );
             // Draw the mouse pointer, which BitBlt leaves out.
             let mut ci = CURSORINFO {
                 cbSize: std::mem::size_of::<CURSORINFO>() as u32,
@@ -42,8 +98,8 @@ impl ScreenSource for GdiScreen {
                 let mut ii = ICONINFO::default();
                 if GetIconInfo(ci.hCursor.into(), &mut ii).is_ok() {
                     let (x, y) = (
-                        ci.ptScreenPos.x - ii.xHotspot as i32,
-                        ci.ptScreenPos.y - ii.yHotspot as i32,
+                        ci.ptScreenPos.x - left - ii.xHotspot as i32,
+                        ci.ptScreenPos.y - top - ii.yHotspot as i32,
                     );
                     let _ = DrawIconEx(mem, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
                     if !ii.hbmMask.is_invalid() {
@@ -105,124 +161,64 @@ impl ScreenSource for GdiScreen {
 
 pub struct SendInputSink;
 
-fn abs(x: f32, y: f32) -> (i32, i32) {
-    (
-        (x.clamp(0.0, 1.0) * 65535.0) as i32,
-        (y.clamp(0.0, 1.0) * 65535.0) as i32,
-    )
-}
-
-fn mouse(dx: i32, dy: i32, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
-    INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx,
-                dy,
-                mouseData: data as u32,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-fn send(inputs: &[INPUT]) -> Result<(), String> {
-    let n = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-    if n as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err("Windows blocked the input (an elevated window or the lock screen is in front)".into())
-    }
-}
-
-fn vk_for(name: &str) -> Option<VIRTUAL_KEY> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "enter" => VK_RETURN,
-        "backspace" => VK_BACK,
-        "escape" | "esc" => VK_ESCAPE,
-        "tab" => VK_TAB,
-        "delete" => VK_DELETE,
-        "up" => VK_UP,
-        "down" => VK_DOWN,
-        "left" => VK_LEFT,
-        "right" => VK_RIGHT,
-        "home" => VK_HOME,
-        "end" => VK_END,
-        "pageup" => VK_PRIOR,
-        "pagedown" => VK_NEXT,
-        "space" => VK_SPACE,
-        "win" => VK_LWIN,
-        _ => return None,
-    })
+/// A point given as a fraction of a monitor, in virtual-desktop pixels.
+fn point(r: RECT, x: f32, y: f32) -> (i32, i32) {
+    let at = |lo: i32, hi: i32, f: f32| {
+        let f = if f.is_finite() {
+            f.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (lo + ((hi - lo) as f32 * f) as i32).min(hi - 1)
+    };
+    (at(r.left, r.right, x), at(r.top, r.bottom, y))
 }
 
 impl InputSink for SendInputSink {
-    fn apply(&self, ev: &InputEvent) -> Result<(), String> {
-        let move_to = |x: f32, y: f32| {
-            let (ax, ay) = abs(x, y);
-            mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, 0)
-        };
-        match ev {
+    fn apply(&self, ev: &InputEvent, monitor: usize) -> Result<(), String> {
+        let r = monitor_rect(monitor)?;
+        let at = |x: f32, y: f32| point(r, x, y);
+        let done = match ev {
             InputEvent::Tap { x, y, right } => {
-                let (d, u) = if *right {
-                    (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+                let (x, y) = at(*x, *y);
+                let button = if *right {
+                    MouseButton::Right
                 } else {
-                    (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+                    MouseButton::Left
                 };
-                send(&[move_to(*x, *y), mouse(0, 0, d, 0), mouse(0, 0, u, 0)])
+                input::click(x, y, button, false)
             }
-            InputEvent::DoubleTap { x, y } => send(&[
-                move_to(*x, *y),
-                mouse(0, 0, MOUSEEVENTF_LEFTDOWN, 0),
-                mouse(0, 0, MOUSEEVENTF_LEFTUP, 0),
-                mouse(0, 0, MOUSEEVENTF_LEFTDOWN, 0),
-                mouse(0, 0, MOUSEEVENTF_LEFTUP, 0),
-            ]),
-            InputEvent::Drag { x0, y0, x1, y1 } => {
-                let mut v = vec![move_to(*x0, *y0), mouse(0, 0, MOUSEEVENTF_LEFTDOWN, 0)];
-                for i in 1..=10 {
-                    let t = i as f32 / 10.0;
-                    v.push(move_to(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
-                }
-                v.push(mouse(0, 0, MOUSEEVENTF_LEFTUP, 0));
-                send(&v)
+            InputEvent::DoubleTap { x, y } => {
+                let (x, y) = at(*x, *y);
+                input::click(x, y, MouseButton::Left, true)
             }
-            InputEvent::Scroll { x, y, dy } => send(&[
-                move_to(*x, *y),
-                mouse(0, 0, MOUSEEVENTF_WHEEL, dy.clamp(&-20, &20) * 120),
-            ]),
+            InputEvent::Drag { x0, y0, x1, y1 } => input::drag(at(*x0, *y0), at(*x1, *y1)),
+            InputEvent::Scroll { x, y, dy } => {
+                let (x, y) = at(*x, *y);
+                input::wheel(x, y, (*dy).clamp(-20, 20))
+            }
             InputEvent::Text { text } => {
-                let mut v = vec![];
-                for u in text.chars().take(500).collect::<String>().encode_utf16() {
-                    v.push(key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE));
-                    v.push(key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+                input::type_text(&text.chars().take(2000).collect::<String>(), None)
+            }
+            InputEvent::Key { key } if key.eq_ignore_ascii_case("win") => input::win_key(),
+            InputEvent::Key { key } => {
+                let c = KeyCombo::parse(key)?;
+                // The person pressed it, so only what Windows can't take from
+                // an app is refused.
+                if let KeyVerdict::Refused(why) = check(&c) {
+                    return Err(why);
                 }
-                send(&v)
+                input::chord(&c)
             }
-            InputEvent::Key { key: k } => {
-                let vk = vk_for(k).ok_or_else(|| format!("unknown key '{k}'"))?;
-                send(&[
-                    key(vk, 0, KEYBD_EVENT_FLAGS(0)),
-                    key(vk, 0, KEYEVENTF_KEYUP),
-                ])
-            }
+        };
+        done.map_err(|e| e.to_string())?;
+        // Windows silently drops input aimed at windows with more rights.
+        if foreground::window_info(foreground::foreground_hwnd()).is_ok_and(|w| w.elevated) {
+            return Err(
+                "a window running as administrator is in front; Windows blocks remote input to it"
+                    .into(),
+            );
         }
+        Ok(())
     }
 }

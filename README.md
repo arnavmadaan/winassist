@@ -25,7 +25,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Task Scheduler | create (once/daily/weekly/at logon), list, delete, run now — sandboxed to a `\WinAssist\` folder |
 | Look & feel (week 2) | wallpaper, light/dark mode, accent colour, taskbar (auto-hide, alignment, search, buttons) |
 | Sound & screen (week 2) | volume/mute, brightness (laptop panel + DDC/CI monitors) |
-| Phone access (week 3) | pair by QR, chat and approve from anywhere (end-to-end encrypted over a Cloudflare tunnel), live screen with optional remote control, and a Settings screen to change Windows and WinAssist settings from the phone |
+| Phone access (week 3) | pair by QR, chat and approve from anywhere (end-to-end encrypted over a Cloudflare tunnel), live screen, [operating any app from the phone](docs/features/phone-control.md) (by asking, by touch, or with Sky), and a Settings screen to change Windows and WinAssist settings from the phone |
 | Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | System | OS, uptime, memory, standard folders |
 | On-screen assistant ("Sky") | **Ctrl+Alt+Space** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type and toggle through UI Automation (screenshot + pixel fallback), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |

@@ -294,6 +294,40 @@ registry/file access that the settings tools need; MSI/WiX is heavier for one
 exe. Inno builds in CI in seconds, supports silent install for tests, and
 lets us set the AppUserModelID on the shortcut for proper toast branding.
 
+## ADR-037 · Phone tasks get the screen tools, behind the one control switch (2026-12-22)
+**Choice:** a chat message from a phone may use Sky's screen tools when "Allow
+paired phones to control this PC" is on. No separate mode or second setting.
+**Why:** the permission is the same one: a phone that can move the mouse can
+already do anything the tools can, and the tools ask before risky steps while
+the mouse doesn't. The switch stays PC-only and off by default; it is also
+offered next to the QR code because that is when people want it.
+
+## ADR-038 · Reads follow the foreground, actions stay on the window read (2026-12-22)
+**Choice:** in chat and phone tasks, reading tools retarget to the window in
+front; actions go to the window that was read last. `window_wait` waits for an
+app to open and brings it forward.
+**Why:** a task opens and switches apps, so a fixed target (right for the
+overlay) goes stale. Letting actions follow the foreground too would allow a
+pop-up to receive a click that was approved for another app.
+
+## ADR-039 · Phone approvals don't raise the desktop window (2026-12-22)
+**Choice:** while a phone is connected, approvals for its tasks don't bring
+the WinAssist window forward on the PC. Overlay approvals now reach phones too.
+**Why:** the window would cover the app being operated and close its menus.
+The dialog is still there, and it is raised if no phone is connected.
+
+## ADR-040 · Touch follows phone habits, with a short double-tap wait (2026-12-22)
+**Choice:** swipe scrolls, hold-and-move drags, pinch zooms on the phone only.
+A single tap is sent 230 ms late so a double tap is exactly one double click.
+**Why:** sending the first tap at once gave three or four clicks, which selects
+or opens the wrong thing. The browser's own panning also cancelled drags.
+
+## ADR-041 · Frames are acknowledged and repeats are skipped (2026-12-22)
+**Choice:** the phone acknowledges each frame; the PC sends at most two ahead
+and skips frames identical to the last. 8 frames a second at most.
+**Why:** on a slow link frames queued up in the tunnel and the picture fell
+seconds behind the taps. An idle screen now costs no data.
+
 ## ADR-045 · Permanent phone address through Tailscale Funnel or a named tunnel (2026-12-22)
 **Choice:** offer Tailscale Funnel (free, no domain) and a Cloudflare named
 tunnel (own domain) next to the temporary quick tunnel, which stays the
