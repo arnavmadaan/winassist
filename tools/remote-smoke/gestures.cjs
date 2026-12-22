@@ -34,6 +34,8 @@ const near = (a, b) => Math.abs(a - b) < 0.03;
   // Run `fn` and compare the input it caused.
   const expect = async (name, fn, ok) => {
     const before = seen().length; await fn(); await wait(600);
+    // A busy machine can deliver the input later than that; one that is lost never comes.
+    for (let i = 0; i < 40 && !ok(seen().slice(before)); i++) await wait(200);
     const got = seen().slice(before);
     console.log(`- ${name}: ${JSON.stringify(got)}`);
     if (!ok(got)) { await page.screenshot({ path: `${out}/failed.png` }); throw new Error(name); }
