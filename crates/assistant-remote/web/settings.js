@@ -251,7 +251,7 @@
     if ($("settings").classList.contains("hidden") && $("screen").classList.contains("hidden")) return;
     sheetIds.add(m.id);
     const s = $("sheet"); s.textContent = "";
-    s.append(...approval(m)); s.className = m.risk;
+    s.append(...approval(m)); s.className = m.risk; pour(s.querySelector(".sum"), ...ASK);
   };
   window.settingsConfirmDone = (m) => { if (sheetIds.delete(m.id)) hideSheet(); };
   window.hideSheet = hideSheet;

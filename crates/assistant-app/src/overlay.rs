@@ -8,10 +8,10 @@
 //! ui still runs, because eframe keeps painting a root whose child viewport is
 //! visible; the first frame is requested with `RequestPaintWhileHidden`.
 
-use crate::theme::{self, Kind, Step, pal};
+use crate::markdown;
+use crate::theme::{self, Arrow, COBALT, Kind, PAD, Step, WALL, pal};
 use crate::voice::{Target, Voice};
 use crate::worker::{Command, OverlayEvent};
-use crate::{icons, markdown};
 use assistant_core::AgentEvent;
 use assistant_core::agent::ConfirmRequest;
 use assistant_core::policy::Risk;
@@ -19,8 +19,8 @@ use assistant_core::screen::ContextBundle;
 use assistant_screen::prompt::Chips;
 use assistant_screen::quick::QuickAction;
 use eframe::egui::{
-    self, FontId, Margin, RichText, ScrollArea, Stroke, TextEdit, ViewportBuilder, ViewportCommand,
-    ViewportId, vec2,
+    self, Align2, Color32, Margin, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2,
+    ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
 };
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -29,9 +29,14 @@ use tokio::sync::{mpsc, oneshot};
 const WIDTH: f32 = 560.0;
 /// Tall enough for an answer. With nothing to show yet the window is only as
 /// tall as its controls.
-const HEIGHT: f32 = 460.0;
+const HEIGHT: f32 = 500.0;
 /// First guess for that; measured once drawn.
-const IDLE_HEIGHT: f32 = 214.0;
+const IDLE_HEIGHT: f32 = 244.0;
+/// The bars: what you type, what it is about, and the quick actions.
+const PROMPT: f32 = 62.0;
+const ABOUT: f32 = 36.0;
+const QUICK: f32 = 44.0;
+const FOOT: f32 = 48.0;
 /// Open the overlay at the latest this long after the hotkey, even if the
 /// context isn't back yet.
 const OPEN_DEADLINE: Duration = Duration::from_millis(600);
@@ -497,31 +502,39 @@ impl Overlay {
 
         let mut to_chat = false;
         let p = pal(ui);
+        theme::wall(ui);
+        // Inside the outline.
+        const EDGE: i8 = WALL as i8;
         let bar = |top, bottom| {
-            egui::Frame::new().fill(p.surface).inner_margin(Margin {
-                left: 14,
-                right: 14,
+            egui::Frame::new().inner_margin(Margin {
+                left: EDGE,
+                right: EDGE,
                 top,
                 bottom,
             })
         };
         let top = egui::Panel::top("sky-top")
             .show_separator_line(false)
-            .frame(bar(12, 8))
+            .frame(bar(EDGE, 0))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
                 self.prompt_row(ui, cmd, voice.as_deref_mut());
                 if let Some(v) = voice {
                     v.status(ui, Target::Overlay);
                 }
-                self.chips_row(ui);
-                self.quick_row(ui, cmd);
+                self.about_row(ui);
+                // An approval needs the room, and nothing else can run anyway.
+                if self.confirms.is_empty() {
+                    self.quick_grid(ui, cmd);
+                }
                 ui.min_rect().height()
             });
         let foot = egui::Panel::bottom("sky-foot")
             .show_separator_line(false)
-            .frame(bar(6, 12))
+            .frame(bar(0, EDGE))
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                self.result_row(ui, cmd);
                 to_chat = self.footer(ui, cmd);
                 ui.min_rect().height()
             });
@@ -532,7 +545,7 @@ impl Overlay {
         ui.painter().rect_stroke(
             whole,
             0.0,
-            Stroke::new(1.0, p.line),
+            Stroke::new(WALL, p.ink),
             egui::StrokeKind::Inside,
         );
         let quiet = self.items.is_empty()
@@ -540,8 +553,7 @@ impl Overlay {
             && self.confirms.is_empty()
             && !self.busy;
         let want = if quiet {
-            // The panels' margins: 12 + 8 and 6 + 12.
-            (top.inner + 20.0 + foot.inner + 18.0).ceil()
+            (top.inner + foot.inner + 2.0 * WALL).ceil()
         } else {
             HEIGHT
         };
@@ -562,55 +574,87 @@ impl Overlay {
     }
 
     /// What the question is about: the app, the selection, the whole window.
-    fn chips_row(&mut self, ui: &mut egui::Ui) {
+    /// Painted cells are part of the question; press one to add or drop it.
+    fn about_row(&mut self, ui: &mut egui::Ui) {
         let p = pal(ui);
-        ui.horizontal_wrapped(|ui| {
-            let chip = |ui: &mut egui::Ui, glyph: &str, text: &str, on: bool| {
-                let after = if on { icons::X } else { icons::PLUS };
-                theme::chip(ui, Some(glyph), text, on, Some(after)).clicked()
-            };
-            match &self.bundle {
-                None => {
-                    ui.set_min_height(27.0);
-                    ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                    theme::note(ui, "Reading the app…");
-                }
-                Some(b) => {
-                    let label = shorten(&b.window.label(), 24);
-                    if chip(ui, icons::APP_WINDOW, &label, self.chips.app) {
-                        self.chips.app = !self.chips.app;
-                    }
-                    if let Some(s) = &b.selection {
-                        let words = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let label = format!("“{}”", shorten(&words, 24));
-                        if chip(ui, icons::SELECTION_ALL, &label, self.chips.selection) {
-                            self.chips.selection = !self.chips.selection;
+        let size = vec2(ui.available_width(), ABOUT + WALL);
+        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+        theme::hline(ui, all.x_range(), all.bottom());
+        let mut bar = all.with_max_y(all.bottom() - WALL);
+        let font = theme::semi(14.0);
+        match &self.bundle {
+            None => {
+                ui.painter().text(
+                    bar.left_center() + vec2(14.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    "Reading the app…",
+                    font,
+                    p.muted,
+                );
+                ui.ctx().request_repaint_after(Duration::from_millis(60));
+            }
+            Some(b) => {
+                let mut cell = |bar: &mut Rect, id: &str, text: &str, on: &mut bool| {
+                    let text = if *on {
+                        text.to_string()
+                    } else {
+                        format!("+ {text}")
+                    };
+                    let w = theme::cell_width(ui, &text, font.clone()).min(bar.width());
+                    let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
+                    bar.min.x += w + WALL;
+                    let kind = if *on { Kind::Ink } else { Kind::Secondary };
+                    ui.push_id(id, |ui| {
+                        if theme::block(ui, rect, &text, kind, font.clone())
+                            .on_hover_text(if *on { "Leave this out" } else { "Add this" })
+                            .clicked()
+                        {
+                            *on = !*on;
                         }
+                    });
+                    if !*on {
+                        theme::vline(ui, rect.right(), rect.y_range());
                     }
-                    if !b.blocked
-                        && !b.window.elevated
-                        && chip(ui, icons::EYE, "Window", self.chips.window)
-                    {
-                        self.chips.window = !self.chips.window;
-                    }
+                };
+                let label = shorten(&b.window.label(), 24);
+                cell(&mut bar, "app", &label, &mut self.chips.app);
+                if let Some(s) = &b.selection {
+                    let words = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let label = format!("“{}”", shorten(&words, 24));
+                    cell(&mut bar, "selection", &label, &mut self.chips.selection);
+                }
+                if !b.blocked && !b.window.elevated {
+                    cell(&mut bar, "window", "Whole window", &mut self.chips.window);
                 }
             }
-        });
+        }
+        let mut notes: Vec<(egui::Color32, String)> = vec![];
         if let Some(b) = &self.bundle {
-            for n in &b.notes {
-                theme::message(ui, icons::WARNING, p.warn, n);
-            }
+            notes.extend(b.notes.iter().map(|n| (p.warn, n.clone())));
             if b.window.elevated {
                 let t = "Admin window: WinAssist can't read or act in it.";
-                theme::message(ui, icons::WARNING, p.warn, t);
+                notes.push((p.warn, t.into()));
             }
         }
         if let Some(e) = &self.error {
-            theme::message(ui, icons::WARNING, p.danger, e);
+            theme::alert(ui, e);
         }
         if self.chips.window && self.bundle.as_ref().is_some_and(|b| b.outline.is_none()) {
-            theme::note(ui, "The model reads the window when it needs to.");
+            let t = "The model reads the window when it needs to.";
+            notes.push((p.muted, t.into()));
         }
+        if notes.is_empty() {
+            return;
+        }
+        egui::Frame::new()
+            .inner_margin(Margin::symmetric(14, 9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for (ink, t) in &notes {
+                    theme::message(ui, *ink, t);
+                }
+            });
+        theme::hline(ui, all.x_range(), ui.min_rect().bottom());
     }
 
     /// Text from the microphone: send it, or leave it in the box to check.
@@ -658,82 +702,111 @@ impl Overlay {
         cmd: &mpsc::UnboundedSender<Command>,
         voice: Option<&mut Voice>,
     ) {
-        ui.horizontal(|ui| {
-            ui.set_height(38.0);
-            ui.label(theme::icon(icons::STAR, 21.0, pal(ui).accent));
-            ui.add_space(4.0);
-            let buttons = if voice.is_some() { 2.0 } else { 1.0 } * (34.0 + 6.0);
-            let w = ui.available_width() - buttons;
-            let edit = ui.add_sized(
-                [w, 34.0],
-                TextEdit::singleline(&mut self.input)
-                    .font(FontId::proportional(18.0))
-                    .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .hint_text("Ask or tell WinAssist…"),
-            );
-            if self.frames <= 3
-                || (!edit.has_focus()
-                    && ui.memory(|m| m.focused().is_none())
-                    && self.confirms.is_empty())
-            {
-                edit.request_focus();
-            }
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if let Some(v) = voice {
-                v.button(ui, Target::Overlay, 34.0);
-            }
-            if self.busy {
-                if theme::icon_button(ui, icons::SQUARE, "Stop", Kind::Danger, 34.0).clicked() {
-                    let _ = cmd.send(Command::OverlayStop);
-                }
-                return;
-            }
-            let ready = !self.input.trim().is_empty();
-            let kind = if ready {
-                Kind::Primary
-            } else {
-                Kind::Secondary
-            };
-            let send = theme::icon_button(ui, icons::ARROW_UP, "Send", kind, 34.0).clicked();
-            if (send || enter) && ready {
-                self.submit(cmd);
-            }
+        let p = pal(ui);
+        let size = vec2(ui.available_width(), PROMPT + WALL);
+        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+        theme::hline(ui, all.x_range(), all.bottom());
+        let mut bar = all.with_max_y(all.bottom() - WALL);
+        let corner = bar.with_max_x(bar.left() + PROMPT);
+        theme::slab(ui.painter(), corner, COBALT);
+        theme::mark(ui.painter(), corner.center(), 38.0, Color32::WHITE);
+        bar.min.x += PROMPT;
+        let end = bar.with_min_x(bar.right() - PROMPT);
+        bar.max.x = end.left();
+        let speak = voice.is_some().then(|| {
+            let w = theme::cell_width(ui, "Speak", theme::semi(15.0));
+            let rect = bar.with_min_x(bar.right() - w);
+            bar.max.x -= w + WALL;
+            theme::vline(ui, bar.right(), rect.y_range());
+            rect
         });
+        ui.visuals_mut().text_cursor.stroke = Stroke::new(WALL, p.ink);
+        let edit = ui.put(
+            bar.shrink2(vec2(14.0, 0.0)),
+            TextEdit::singleline(&mut self.input)
+                .font(theme::semi(20.0))
+                .frame(egui::Frame::NONE)
+                .align(Align2::LEFT_CENTER)
+                .hint_text(RichText::new("Tell it what to do here").font(theme::semi(20.0))),
+        );
+        if self.frames <= 3
+            || (!edit.has_focus()
+                && ui.memory(|m| m.focused().is_none())
+                && self.confirms.is_empty())
+        {
+            edit.request_focus();
+        }
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if let (Some(v), Some(rect)) = (voice, speak) {
+            v.cell(ui, rect, Target::Overlay, Kind::Secondary);
+        }
+        if self.busy {
+            if theme::block(ui, end, "Stop", Kind::Danger, theme::semi(15.5)).clicked() {
+                let _ = cmd.send(Command::OverlayStop);
+            }
+            return;
+        }
+        let send = theme::sign(ui, end, Arrow::Up, "Send", Kind::Primary).clicked();
+        if (send || enter) && !self.input.trim().is_empty() {
+            self.submit(cmd);
+        }
     }
 
-    fn quick_row(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
+    /// Everything that can be done to the selection, four to a row.
+    fn quick_grid(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
         let has_sel =
             self.chips.selection && self.bundle.as_ref().is_some_and(|b| b.selection.is_some());
         if !has_sel {
             return;
         }
         let mut run = None;
+        let size = vec2(ui.available_width(), 2.0 * QUICK);
+        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+        let w = all.width() / 4.0;
+        for row in 1..=2 {
+            theme::hline(ui, all.x_range(), all.top() + row as f32 * QUICK);
+        }
         ui.add_enabled_ui(!self.busy, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for a in QuickAction::buttons(&self.translate_to) {
-                    if matches!(a, QuickAction::Translate(_)) {
-                        continue;
-                    }
-                    if theme::chip(ui, Some(quick_icon(&a)), &a.label(), false, None).clicked() {
-                        run = Some(a);
-                    }
+            use QuickAction::*;
+            let lang = self.translate_to.clone();
+            let actions = [
+                FixGrammar,
+                Rewrite,
+                Shorter,
+                Formal,
+                Casual,
+                Explain,
+                Translate(lang),
+            ];
+            for (i, a) in actions.into_iter().enumerate() {
+                let at = all.min + vec2((i % 4) as f32 * w, (i / 4) as f32 * QUICK);
+                let mut rect = Rect::from_min_size(at, vec2(w, QUICK - WALL));
+                if i % 4 > 0 {
+                    theme::vline(ui, rect.left(), rect.y_range());
+                    rect.min.x += WALL;
                 }
-            });
-            // Translate (with its language field) always gets a row of its own.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().interact_size.y = 27.0;
-                if theme::chip(ui, Some(icons::TRANSLATE), "Translate to", false, None).clicked() {
-                    run = Some(QuickAction::Translate(self.translate_to.clone()));
+                let label = match a {
+                    Translate(_) => "Translate to".to_string(),
+                    _ => a.label(),
+                };
+                if theme::block(ui, rect, &label, Kind::Secondary, theme::semi(15.0)).clicked() {
+                    run = Some(a);
                 }
-                ui.add(
-                    TextEdit::singleline(&mut self.translate_to)
-                        .margin(Margin::symmetric(10, 4))
-                        .align(egui::Align2::LEFT_CENTER)
-                        .font(FontId::proportional(13.0))
-                        .desired_width(120.0),
-                );
-            });
+            }
+            let slot = Rect::from_min_max(all.min + vec2(3.0 * w, QUICK), all.max);
+            let slot = slot.with_max_y(slot.bottom() - WALL);
+            theme::vline(ui, slot.left(), slot.y_range());
+            ui.put(
+                slot.with_min_x(slot.left() + WALL),
+                TextEdit::singleline(&mut self.translate_to)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(pal(ui).field)
+                            .inner_margin(Margin::symmetric(12, 0)),
+                    )
+                    .align(Align2::LEFT_CENTER)
+                    .font(theme::semi(15.0)),
+            );
         });
         if let Some(a) = run {
             self.run_quick(a, cmd);
@@ -753,48 +826,46 @@ impl Overlay {
         };
         let mut decision = None;
         let mut allow_task = false;
-        let p = pal(ui);
         let risky = req.risk == Risk::Dangerous;
-        egui::Frame::new()
-            .fill(if risky { p.danger_soft } else { p.accent_soft })
-            .corner_radius(12.0)
-            .inner_margin(Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if req.tool == "screen_screenshot" {
-                    ui.label(RichText::new("Allow a screenshot?").font(theme::semi(17.0)));
-                } else {
-                    crate::ui::approval_heading(ui, risky);
+        let (paint, ink) = crate::ui::approval_paint(risky);
+        let back = ui.painter().add(egui::Shape::Noop);
+        let slab = egui::Frame::new().show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let w = ui.available_width();
+            let title = if req.tool == "screen_screenshot" {
+                "Allow a screenshot?"
+            } else {
+                crate::ui::approval_title(risky)
+            };
+            let g = theme::pour(ui, &req.summary, vec2(w - 2.0 * PAD, 104.0), (18.0, 42.0));
+            let size = vec2(w, 40.0 + g.size().y + 18.0);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.painter().text(
+                rect.min + vec2(PAD, 13.0),
+                Align2::LEFT_TOP,
+                title,
+                theme::semi(15.0),
+                ink,
+            );
+            theme::words(ui, rect.min + vec2(PAD, 38.0), g, ink);
+            decision = theme::two_answers(ui, ink, "Deny", "Allow", 66.0);
+            if covered_by_task_allow(req) {
+                let (rect, _) = ui.allocate_exact_size(vec2(w, 46.0), Sense::hover());
+                let label = "Allow for this task";
+                if theme::block(ui, rect, label, Kind::Ink, theme::semi(16.0))
+                    .on_hover_text(
+                        "Also allow this task's other low-risk steps. Risky actions still ask.",
+                    )
+                    .clicked()
+                {
+                    decision = Some(true);
+                    allow_task = true;
                 }
-                ui.label(&req.summary);
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    let size = vec2(92.0, 34.0);
-                    let yes = if risky { Kind::Danger } else { Kind::Primary };
-                    if theme::button_sized(ui, None, "Allow", yes, size).clicked() {
-                        decision = Some(true);
-                    }
-                    if theme::button_sized(ui, None, "Deny", Kind::Secondary, size).clicked() {
-                        decision = Some(false);
-                    }
-                    if covered_by_task_allow(req)
-                        && theme::button_sized(
-                            ui,
-                            None,
-                            "Allow for this task",
-                            Kind::Secondary,
-                            size,
-                        )
-                        .on_hover_text(
-                            "Also allow this task's other low-risk steps. Risky actions still ask.",
-                        )
-                        .clicked()
-                    {
-                        decision = Some(true);
-                        allow_task = true;
-                    }
-                });
-            });
+            }
+        });
+        let rect = slab.response.rect;
+        ui.painter()
+            .set(back, theme::slab_shape(ui.ctx(), rect, paint));
         if let Some(d) = decision
             && let Some((_, tx)) = self.confirms.pop_front()
         {
@@ -815,21 +886,44 @@ impl Overlay {
     }
 
     fn results(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
         self.approval(ui);
-        let p = pal(ui);
         ScrollArea::vertical()
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                for it in &self.items {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let n = self.items.len();
+                for (i, it) in self.items.iter().enumerate() {
+                    let last = i + 1 == n && !self.busy
+                        || matches!(self.items.get(i + 1), Some(OItem::User(_)));
                     match it {
                         OItem::User(t) => {
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(t).font(theme::semi(14.5)).color(p.accent));
+                            let w = ui.available_width();
+                            let g = ui.painter().layout(
+                                t.clone(),
+                                theme::semi(17.0),
+                                Color32::WHITE,
+                                w - 28.0,
+                            );
+                            let size = vec2(w, g.size().y + 18.0);
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                            theme::slab(ui.painter(), rect, COBALT);
+                            if i > 0 {
+                                theme::hline(ui, rect.x_range(), rect.top() + 1.0);
+                            }
+                            theme::words(ui, rect.min + vec2(14.0, 9.0), g, Color32::WHITE);
                         }
                         OItem::Assistant(t) => {
-                            ui.vertical(|ui| markdown::show(ui, t, 14.5));
+                            let under = ui.painter().add(egui::Shape::Noop);
+                            let (_, rect) =
+                                theme::beside(ui, (12, 16), |ui| markdown::show(ui, t, 16.0));
+                            if last || self.live {
+                                theme::terminus(ui.painter(), rect.left(), rect.top());
+                            } else {
+                                ui.painter()
+                                    .set(under, theme::line_shape(rect.left(), rect.y_range()));
+                            }
                         }
                         OItem::Tool {
                             summary,
@@ -837,111 +931,129 @@ impl Overlay {
                             status,
                             ..
                         } => {
-                            ui.spacing_mut().interact_size.y = 20.0;
-                            ui.horizontal(|ui| {
-                                theme::step_icon(
-                                    ui,
-                                    match status {
-                                        Status::Running => Step::Running,
-                                        Status::Ok => Step::Ok,
-                                        Status::Failed(_) => Step::Failed,
-                                        Status::Denied => Step::Denied,
-                                    },
-                                );
-                                if *risk == Risk::Dangerous {
-                                    theme::tag(ui, "Risky", p.danger, p.danger_soft);
-                                }
-                                let text = RichText::new(summary).size(13.0).color(p.muted);
-                                let r = ui.add(egui::Label::new(text).truncate());
-                                if let Status::Failed(e) = status {
-                                    r.on_hover_text(e);
-                                }
-                            });
+                            let s = match status {
+                                Status::Running => Step::Running,
+                                Status::Ok => Step::Ok,
+                                Status::Failed(_) => Step::Failed,
+                                Status::Denied => Step::Denied,
+                            };
+                            let risky = *risk == Risk::Dangerous;
+                            let r = theme::step_row(ui, summary, risky, s, None, 40.0);
+                            if let Status::Failed(e) = status {
+                                r.on_hover_text(e);
+                            }
                         }
-                        OItem::Error(e) => theme::message(ui, icons::WARNING, p.danger, e),
-                        OItem::Notice(n) => theme::note(ui, n),
+                        OItem::Error(e) => theme::alert(ui, e),
+                        OItem::Notice(n) => {
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(14, 10))
+                                .show(ui, |ui| theme::note(ui, n));
+                        }
                     }
                 }
                 if let Some(r) = &self.result {
+                    // A short result is set large.
+                    let size = if r.text.chars().count() < 180 {
+                        25.0
+                    } else {
+                        16.5
+                    };
                     egui::Frame::new()
-                        .fill(p.raised)
-                        .corner_radius(12.0)
-                        .inner_margin(Margin::symmetric(14, 11))
+                        .inner_margin(Margin::symmetric(14, 16))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            markdown::show(ui, &r.text, 15.0);
+                            markdown::show(ui, &r.text, size);
                         });
                 }
-                if self.busy && !self.live {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(15.0).color(p.accent));
-                        ui.label(RichText::new("Working… (Esc to stop)").color(p.muted));
-                    });
+                let waiting = matches!(
+                    self.items.last(),
+                    Some(OItem::Tool {
+                        status: Status::Running,
+                        ..
+                    })
+                );
+                if self.busy && !self.live && !waiting && self.confirms.is_empty() {
+                    theme::roller(ui, "Working. Esc stops it.");
                 }
             });
     }
 
-    /// What to do with the result, and the window's own controls. True when
-    /// "Open in chat" was clicked.
-    fn footer(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) -> bool {
-        let mut to_chat = false;
-        ui.horizontal(|ui| {
-            ui.set_height(34.0);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let selection = self.bundle.as_ref().and_then(|b| b.selection.as_ref());
-            if let Some(r) = &self.result {
-                if r.replace
-                    && let Some(sel) = selection.filter(|s| s.editable)
-                {
-                    if theme::button(ui, "Replace", Kind::Primary).clicked() {
-                        let _ = cmd.send(Command::OverlayReplace {
-                            text: r.text.clone(),
-                        });
-                    }
-                    if theme::button(ui, "Insert below", Kind::Secondary).clicked() {
-                        let _ = cmd.send(Command::OverlayReplace {
-                            text: format!("{}\n\n{}", sel.text.trim_end(), r.text.trim()),
-                        });
-                    }
-                }
-                if theme::button(ui, "Copy", Kind::Secondary).clicked() {
-                    let _ = cmd.send(Command::OverlayCopy {
+    /// What to do with the result.
+    fn result_row(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
+        if self.result.is_none() && !self.replaced {
+            return;
+        }
+        let size = vec2(ui.available_width(), FOOT + WALL);
+        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+        theme::hline(ui, all.x_range(), all.top() + WALL);
+        let bar = all.with_min_y(all.top() + WALL);
+        let font = theme::semi(16.0);
+        let selection = self.bundle.as_ref().and_then(|b| b.selection.as_ref());
+        let mut x = bar.left();
+        let mut cell = |label: &str, kind: Kind, extra: f32| {
+            let w = theme::cell_width(ui, label, font.clone()) + extra;
+            let rect = Rect::from_min_max(pos2(x, bar.top()), pos2(x + w, bar.bottom()));
+            x += w + WALL;
+            theme::vline(ui, rect.right(), rect.y_range());
+            theme::block(ui, rect, label, kind, font.clone()).clicked()
+        };
+        if let Some(r) = &self.result {
+            if r.replace
+                && let Some(sel) = selection.filter(|s| s.editable)
+            {
+                if cell("Replace", Kind::Primary, 110.0) {
+                    let _ = cmd.send(Command::OverlayReplace {
                         text: r.text.clone(),
                     });
                 }
-            }
-            if self.replaced && theme::button(ui, "Undo", Kind::Secondary).clicked() {
-                let _ = cmd.send(Command::OverlayUndo);
-                self.replaced = false;
-            }
-            const AGENT: &str = "Let it use the app";
-            let glyph = icons::CURSOR_CLICK;
-            let agent = if self.result.is_none() && !self.replaced {
-                theme::chip(ui, Some(glyph), AGENT, self.agent, None)
-            } else {
-                let kind = if self.agent { Kind::Primary } else { Kind::Secondary };
-                theme::icon_button(ui, glyph, AGENT, kind, 32.0)
-            };
-            if agent
-                .on_hover_text("WinAssist may read the window, click and type in it. Without this, a question about selected text is only answered.")
-                .clicked()
-            {
-                self.agent = !self.agent;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if theme::icon_button(ui, icons::X, "Close (Esc)", Kind::Quiet, 30.0).clicked() {
-                    self.close(cmd, true);
+                if cell("Insert below", Kind::Secondary, 0.0) {
+                    let _ = cmd.send(Command::OverlayReplace {
+                        text: format!("{}\n\n{}", sel.text.trim_end(), r.text.trim()),
+                    });
                 }
-                if !self.items.is_empty()
-                    && theme::icon_button(ui, icons::CHAT_CIRCLE, "Open in chat", Kind::Quiet, 30.0)
-                        .clicked()
-                {
-                    let _ = cmd.send(Command::OverlayToChat);
-                    to_chat = true;
-                }
-            });
-        });
+            }
+            if cell("Copy", Kind::Secondary, 0.0) {
+                let _ = cmd.send(Command::OverlayCopy {
+                    text: r.text.clone(),
+                });
+            }
+        }
+        if self.replaced && cell("Undo", Kind::Secondary, 0.0) {
+            let _ = cmd.send(Command::OverlayUndo);
+            self.replaced = false;
+        }
+    }
+
+    /// The window's own controls. True when "Open in chat" was clicked.
+    fn footer(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) -> bool {
+        let mut to_chat = false;
+        let content = !self.items.is_empty()
+            || self.result.is_some()
+            || !self.confirms.is_empty()
+            || self.busy;
+        // With nothing above it but another bar, that bar's wall is enough.
+        let wall = if content { WALL } else { 0.0 };
+        let size = vec2(ui.available_width(), FOOT + wall);
+        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+        if content {
+            theme::hline(ui, all.x_range(), all.top() + WALL);
+        }
+        let mut bar = all.with_min_y(all.top() + wall);
+        let font = theme::semi(15.0);
+        if theme::cell(ui, &mut bar, "Close", Kind::Secondary, font.clone())
+            .on_hover_text("Esc")
+            .clicked()
+        {
+            self.close(cmd, true);
+        }
+        if !self.items.is_empty()
+            && theme::cell(ui, &mut bar, "Open in chat", Kind::Secondary, font).clicked()
+        {
+            let _ = cmd.send(Command::OverlayToChat);
+            to_chat = true;
+        }
+        theme::bar_switch(ui, &mut bar, &mut self.agent, "Let it use the app")
+            .on_hover_text("WinAssist may read the window, click and type in it. Without this, a question about selected text is only answered.");
         to_chat
     }
 
@@ -965,18 +1077,6 @@ fn shorten(s: &str, max: usize) -> String {
     }
     let cut: String = s.chars().take(max - 1).collect();
     format!("{}…", cut.trim_end())
-}
-
-fn quick_icon(a: &QuickAction) -> &'static str {
-    match a {
-        QuickAction::Rewrite => icons::PENCIL_LINE,
-        QuickAction::Shorter => icons::ARROWS_IN_SIMPLE,
-        QuickAction::FixGrammar => icons::CHECK,
-        QuickAction::Formal => icons::BRIEFCASE,
-        QuickAction::Casual => icons::SMILEY,
-        QuickAction::Translate(_) => icons::TRANSLATE,
-        _ => icons::LIGHTBULB,
-    }
 }
 
 /// Which approvals "Allow for this task" may answer: Normal-risk actions only.

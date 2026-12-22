@@ -442,3 +442,16 @@ under its content policy.
 **Choice:** Settings replaces the chat and is split into tabs; Save stays
 visible at the bottom.
 **Why:** the old window had grown into one long scroll inside a small window.
+
+## ADR-058 · Brutalist look: painted concrete, no icons (2026-12-22)
+**Choice:** every surface is one concrete texture tinted by its colour, with
+shared walls, square corners, words for controls, and the latest request set as
+large as fits. A painted line ties a request to its steps and answer. Replaces
+the cards and icons of ADR-055 and ADR-056; the rule that `theme.rs` owns the
+look stays, and so does Settings as a screen (ADR-057).
+**Why:** the first look was tidy but could have belonged to any app.
+**Rejected:** thick outlines with hard offset shadows on yellow (the usual
+"neubrutalism"), a monospace terminal look, a white timetable, and a dark
+switchboard of keys.
+**Cost:** about 370 kB of pictures and type in the exe, and pop-up tests that click by
+position had to move.

@@ -3,7 +3,7 @@
 mod chat;
 mod settings;
 
-pub use chat::approval_heading;
+pub use chat::{approval_paint, approval_title};
 
 use crate::overlay::Overlay;
 use crate::secrets;
@@ -514,16 +514,17 @@ impl eframe::App for App {
             crate::theme::dress_windows(dark);
             self.dressed = Some(dark);
         }
-        let bar = |x, y| {
-            egui::Frame::new()
-                .fill(crate::theme::palette(dark).bg)
-                .inner_margin(egui::Margin::symmetric(x, y))
-        };
+        let bare = || crate::theme::bare(0, 0);
+        crate::theme::wall(ui);
+        if self.settings.is_none() && self.items.is_empty() && !self.busy {
+            // The mark is part of the wall: it runs on behind the header.
+            crate::theme::cast_mark(ui.painter(), chat::mark_place(ctx.viewport_rect()));
+        }
         if matches!(self.updates.state(), crate::updater::State::Ready(..)) {
             let mut quit = false;
             egui::Panel::top("update")
                 .show_separator_line(false)
-                .frame(bar(16, 8).fill(crate::theme::palette(dark).accent_soft))
+                .frame(bare())
                 .show(ui, |ui| {
                     let mut error = None;
                     quit = crate::release_ui::update_bar(ui, &self.updates, self.busy, &mut error);
@@ -541,14 +542,14 @@ impl eframe::App for App {
         } else {
             egui::Panel::top("top")
                 .show_separator_line(false)
-                .frame(bar(16, 6))
+                .frame(bare())
                 .show(ui, |ui| self.top_bar(ui));
             egui::Panel::bottom("composer")
                 .show_separator_line(false)
-                .frame(bar(16, 12))
+                .frame(bare())
                 .show(ui, |ui| self.composer(ui));
             egui::CentralPanel::default()
-                .frame(bar(16, 0))
+                .frame(bare())
                 .show(ui, |ui| self.transcript(ui));
         }
         self.pair_window(&ctx);

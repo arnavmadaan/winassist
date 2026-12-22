@@ -5,7 +5,6 @@ mod autostart;
 #[cfg(windows)]
 mod hotkey;
 mod icon;
-mod icons;
 mod instance;
 mod markdown;
 mod notify;

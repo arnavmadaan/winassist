@@ -1,6 +1,5 @@
 //! Settings sections for the phone address and updates, and the update bar.
 
-use crate::icons;
 use crate::theme::{self, Kind};
 use crate::updater::{State, Updater, VERSION};
 use assistant_core::config::{RemoteSettings, RemoteTransport, UpdateSettings};
@@ -31,7 +30,7 @@ pub fn phone_address(ui: &mut egui::Ui, r: &mut RemoteSettings, token: &mut Stri
         theme::choice(ui, t, this, label, hint);
     }
     if r.transport == RemoteTransport::CloudflareNamed {
-        ui.indent("named-tunnel", |ui| {
+        theme::loose(ui, |ui| {
             ui.label(
                 RichText::new(format!(
                     "In Cloudflare: Networking > Tunnels > Create Tunnel. Paste the install command it shows below, then add a published application for your address with the service http://localhost:{}.",
@@ -74,10 +73,7 @@ pub fn phone_status(ui: &mut egui::Ui, state: &TunnelState, phones: usize) {
     match state {
         TunnelState::Stopped => theme::note(ui, "Off."),
         TunnelState::Starting(s) => {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                theme::note(ui, format!("Starting: {s}…"));
-            });
+            theme::message(ui, p.accent, &format!("Starting: {s}…"));
         }
         TunnelState::Online(u) => {
             let n = match phones {
@@ -85,14 +81,12 @@ pub fn phone_status(ui: &mut egui::Ui, state: &TunnelState, phones: usize) {
                 1 => "1 phone connected".into(),
                 n => format!("{n} phones connected"),
             };
-            theme::message(ui, icons::CHECK_CIRCLE, p.ok, &format!("Online, {n}"));
+            theme::message(ui, p.ok, &format!("Online, {n}"));
             theme::note(ui, u);
         }
-        TunnelState::Failed(e) => {
-            theme::message(ui, icons::WARNING, p.danger, &format!("Problem: {e}"))
-        }
+        TunnelState::Failed(e) => theme::message(ui, p.danger, &format!("Problem: {e}")),
         TunnelState::NeedsAction { text, url } => {
-            theme::message(ui, icons::WARNING, p.warn, text);
+            theme::message(ui, p.warn, text);
             if let Some(u) = url {
                 ui.hyperlink_to("Open the page", u);
             }
@@ -102,49 +96,51 @@ pub fn phone_status(ui: &mut egui::Ui, state: &TunnelState, phones: usize) {
 
 pub fn updates(ui: &mut egui::Ui, u: &Updater, s: &mut UpdateSettings) {
     let state = u.state();
-    theme::note(ui, format!("This is WinAssist {VERSION}."));
     theme::switch(
         ui,
         &mut s.automatic,
         "Download new versions",
         "Installing always waits for your click.",
     );
-    let busy = matches!(state, State::Checking | State::Downloading(_) | State::Off);
-    ui.add_enabled_ui(!busy, |ui| {
-        if theme::button(ui, "Check for updates", Kind::Secondary).clicked() {
-            u.check_now();
+    theme::loose(ui, |ui| {
+        theme::note(ui, format!("This is WinAssist {VERSION}."));
+        let busy = matches!(state, State::Checking | State::Downloading(_) | State::Off);
+        ui.add_enabled_ui(!busy, |ui| {
+            if theme::button(ui, "Check for updates", Kind::Secondary).clicked() {
+                u.check_now();
+            }
+        });
+        match state {
+            State::Idle => {}
+            State::Off => {
+                ui.label("Updates are not set up in this build.");
+            }
+            State::Checking => {
+                ui.label("Checking…");
+            }
+            State::UpToDate => {
+                ui.label("You have the newest version.");
+            }
+            State::NothingPublished => {
+                ui.label("No release has been published yet.");
+            }
+            State::Downloading(v) => {
+                ui.label(format!("Downloading {v}…"));
+            }
+            State::Ready(m, _) => {
+                ui.label(format!("Version {} is ready to install.", m.version));
+            }
+            State::Portable(v) => {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Version {v} is available."));
+                    ui.hyperlink_to("Download it", RELEASES);
+                });
+            }
+            State::Failed(e) => {
+                ui.label(format!("Could not update: {e}"));
+            }
         }
     });
-    match state {
-        State::Idle => {}
-        State::Off => {
-            ui.label("Updates are not set up in this build.");
-        }
-        State::Checking => {
-            ui.label("Checking…");
-        }
-        State::UpToDate => {
-            ui.label("You have the newest version.");
-        }
-        State::NothingPublished => {
-            ui.label("No release has been published yet.");
-        }
-        State::Downloading(v) => {
-            ui.label(format!("Downloading {v}…"));
-        }
-        State::Ready(m, _) => {
-            ui.label(format!("Version {} is ready to install.", m.version));
-        }
-        State::Portable(v) => {
-            ui.horizontal(|ui| {
-                ui.label(format!("Version {v} is available."));
-                ui.hyperlink_to("Download it", RELEASES);
-            });
-        }
-        State::Failed(e) => {
-            ui.label(format!("Could not update: {e}"));
-        }
-    }
 }
 
 /// The bar above the chat when an update is waiting. True when the app should
@@ -153,26 +149,36 @@ pub fn update_bar(ui: &mut egui::Ui, u: &Updater, busy: bool, error: &mut Option
     let State::Ready(m, _) = u.state() else {
         return false;
     };
-    let mut quit = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(theme::icon(
-            icons::DOWNLOAD_SIMPLE,
-            16.0,
-            theme::pal(ui).accent,
-        ));
-        ui.label(format!("WinAssist {} is ready.", m.version))
-            .on_hover_text(&m.notes);
-        ui.add_enabled_ui(!busy, |ui| {
-            if theme::button(ui, "Restart to update", Kind::Primary)
+    let size = egui::vec2(ui.available_width(), 48.0);
+    let (mut bar, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+    theme::slab(ui.painter(), bar, theme::COBALT);
+    let (label, font) = ("Restart to update", theme::semi(15.0));
+    let w = theme::cell_width(ui, label, font.clone());
+    let press = ui
+        .add_enabled_ui(!busy, |ui| {
+            let rect = bar.with_min_x(bar.right() - w);
+            theme::block(ui, rect, label, Kind::Ink, font)
                 .on_disabled_hover_text("Waiting for the current task to finish")
                 .clicked()
-            {
-                match u.install() {
-                    Ok(()) => quit = true,
-                    Err(e) => *error = Some(e),
-                }
-            }
-        });
-    });
-    quit
+        })
+        .inner;
+    bar.max.x -= w;
+    ui.painter().with_clip_rect(bar).text(
+        bar.left_center() + egui::vec2(theme::PAD, 0.0),
+        egui::Align2::LEFT_CENTER,
+        format!("WinAssist {} is ready.", m.version),
+        theme::semi(16.0),
+        egui::Color32::WHITE,
+    );
+    r.on_hover_text(&m.notes);
+    if !press {
+        return false;
+    }
+    match u.install() {
+        Ok(()) => true,
+        Err(e) => {
+            *error = Some(e);
+            false
+        }
+    }
 }
