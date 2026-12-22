@@ -15,6 +15,13 @@ It connects to other systems only for these things:
   screenshot of a session. The provider's own privacy policy applies:
   DeepSeek <https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>,
   OpenAI <https://openai.com/policies/>, Anthropic <https://www.anthropic.com/legal/privacy>.
+* **A speech service**, only when you speak instead of typing. WinAssist listens
+  only after you press a microphone button or the talk hotkey, and stops when
+  you pause. The recording goes to the service set in Settings > Voice
+  (DeepSeek, OpenAI, Groq or your own server), which sends back the text;
+  WinAssist doesn't save or log either. The default uses a service you already
+  saved a key for. A recording made on your phone goes to your PC first,
+  end-to-end encrypted. The text is then handled like a typed message.
 * **Update checks.** Shortly after it starts and every 12 hours, WinAssist asks
   GitHub whether there is a new version and downloads it. GitHub sees your IP
   address and nothing about you or your PC is added. Switch this off in
