@@ -294,6 +294,13 @@ pub fn list_windows() -> Vec<HWND> {
     v
 }
 
+/// The frontmost app window that isn't ours, minimized or the desktop itself.
+pub fn next_app_window() -> Option<HWND> {
+    list_windows()
+        .into_iter()
+        .find(|h| !unsafe { IsIconic(*h) }.as_bool() && class_of(*h) != "Progman")
+}
+
 /// Bring `h` to the front. Uses the AttachThreadInput trick when the plain call
 /// is refused (we usually have foreground rights right after the hotkey).
 pub fn focus(h: HWND) -> ScreenResult<()> {

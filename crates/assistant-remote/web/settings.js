@@ -237,7 +237,8 @@
   // ---- approvals while the settings screen is open ----
   const sheetIds = new Set();
   window.settingsConfirm = (m) => {
-    if ($("settings").classList.contains("hidden")) return;
+    // Over the chat the card itself is visible; elsewhere it needs the sheet.
+    if ($("settings").classList.contains("hidden") && $("screen").classList.contains("hidden")) return;
     sheetIds.add(m.id);
     const s = $("sheet"); s.textContent = "";
     const h = document.createElement("div"); h.className = "muted"; h.textContent = "Approve this change?";
@@ -250,6 +251,7 @@
     row.append(deny, allow); s.append(h, sum, row); s.className = m.risk;
   };
   window.settingsConfirmDone = (m) => { if (sheetIds.delete(m.id)) hideSheet(); };
+  window.hideSheet = hideSheet;
   function hideSheet() { $("sheet").className = "hidden"; $("sheet").textContent = ""; }
 
   // ---- replies ----

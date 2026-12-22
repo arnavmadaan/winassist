@@ -8,6 +8,7 @@ mod icon;
 mod instance;
 mod notify;
 mod overlay;
+mod phone_sky;
 mod remote;
 mod secrets;
 #[cfg(windows)]

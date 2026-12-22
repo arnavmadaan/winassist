@@ -53,8 +53,8 @@ fs.mkdirSync(out, { recursive: true });
     await page.waitForFunction(() => document.getElementById("screenImg").naturalWidth > 0, null, { timeout: 15000 });
     await page.waitForTimeout(800);
     await shot("05-screen");
-    if (await page.isVisible("#controlLabel")) {
-      await page.check("#controlToggle");
+    await page.click("#modeTouch");
+    if (await page.isVisible("#typeBox")) {
       const box = await page.locator("#screenImg").boundingBox();
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.fill("#typeBox", "hello");

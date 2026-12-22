@@ -269,6 +269,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "assistant-core",
+ "assistant-screen",
  "axum",
  "base64 0.22.1",
  "chrono",

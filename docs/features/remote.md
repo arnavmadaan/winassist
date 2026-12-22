@@ -16,10 +16,10 @@ scanning a QR code. No account, no app store, no server to rent.
 3. Chat as on the desktop. Approval requests appear on the desktop **and** on
    every connected phone; whichever answers first wins and the other side
    shows who answered.
-4. **Screen** shows the PC's primary monitor (about 4 frames per second). If
-   **Allow paired phones to control the mouse and keyboard** is on, tick
-   **Control**: tap = click, long-press = right-click, drag = drag, and type
-   into the box at the bottom.
+4. **Screen** shows the PC live and lets you operate it; see
+   [Operating the PC from the phone](phone-control.md). That needs **Allow
+   paired phones to control this PC**, in Settings → Phone or next to the QR
+   code.
 5. Remove a phone in **Settings → Phone**; it is disconnected within seconds.
 
 6. **Settings** opens the phone Settings screen (see below).
@@ -109,8 +109,8 @@ phone browser ──wss──▶ Cloudflare edge ──▶ cloudflared ──▶
 * Screen sharing is JPEG frames over the encrypted socket (simple, works
   through any tunnel), not video; expect a few frames per second. H.264 over
   WebRTC/WebCodecs is a later upgrade.
-* Only the primary monitor is shared. The lock screen, UAC prompts and
-  elevated windows can't be captured or controlled (Windows blocks it).
+* One monitor is shown at a time (pick it above the picture). The lock
+  screen, UAC prompts and elevated windows can't be captured or controlled (Windows blocks it).
 * Cloudflare serves the page's HTML/JS. Message contents are end-to-end
   encrypted, but a compromised tunnel could serve modified JS; see
   [SECURITY.md](../SECURITY.md).

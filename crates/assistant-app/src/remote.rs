@@ -1,6 +1,7 @@
 //! Phone access: owns the hub, pairing store, local server and tunnel, and
 //! bridges phone messages into the chat worker.
 
+use crate::phone_sky::Request;
 use crate::worker::{Command, UiEvent, UiSink};
 use assistant_core::ToolRegistry;
 use assistant_core::config::{Config, RemoteSettings, RemoteTransport};
@@ -154,6 +155,8 @@ impl Remote {
             model: model.into(),
             allow_control: s.allow_control,
         };
+        // Phones that are already connected learn about changes too.
+        self.hub.publish(self.hub.hello.lock().unwrap().clone());
         let mut running = self.running.lock().unwrap();
         let same = running.as_ref().is_some_and(|r| {
             r.settings.transport == s.transport
@@ -254,6 +257,10 @@ impl Remote {
     pub fn phones_connected(&self) -> usize {
         self.hub.phones_connected()
     }
+}
+
+fn sky(cmd: &mpsc::UnboundedSender<Command>, r: Request) {
+    let _ = cmd.send(Command::PhoneSky(r));
 }
 
 /// Act on what phones send.
@@ -378,8 +385,16 @@ pub async fn bridge(
                     }),
                 }
             }
+            PhoneMsg::SkyContext => sky(&cmd, Request::Context),
+            PhoneMsg::SkyQuick { action } => sky(&cmd, Request::Quick(action)),
+            PhoneMsg::SkyReplace { text } => sky(&cmd, Request::Replace(text)),
+            PhoneMsg::SkyUndo => sky(&cmd, Request::Undo),
+            PhoneMsg::FocusWindow { hwnd } => sky(&cmd, Request::Focus(hwnd)),
             // Ping, screen and input are handled per connection in the server.
-            PhoneMsg::Ping | PhoneMsg::Screen { .. } | PhoneMsg::Input(_) => {}
+            PhoneMsg::Ping
+            | PhoneMsg::Screen { .. }
+            | PhoneMsg::FrameAck { .. }
+            | PhoneMsg::Input(_) => {}
         }
     }
 }

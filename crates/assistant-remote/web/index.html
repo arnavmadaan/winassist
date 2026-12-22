@@ -38,14 +38,45 @@
 <section id="screen" class="hidden">
   <div class="screenbar">
     <button id="closeScreen">Close</button>
-    <label class="hidden" id="controlLabel"><input type="checkbox" id="controlToggle"> Control</label>
+    <select id="monitorSel" class="hidden" aria-label="Monitor"></select>
     <span id="screenInfo" class="muted"></span>
+    <button id="zoomReset" class="hidden">Fit</button>
   </div>
-  <div id="screenWrap"><img id="screenImg" alt="PC screen"></div>
-  <div id="keys" class="hidden">
-    <input id="typeBox" placeholder="Type on the PC…" autocomplete="off">
-    <button data-key="enter">⏎</button><button data-key="backspace">⌫</button><button data-key="escape">Esc</button>
+  <div id="screenWrap"><img id="screenImg" alt="PC screen" draggable="false"><div id="tapDot" class="hidden"></div></div>
+  <div id="activity" class="hidden" aria-live="polite"></div>
+  <div class="modes" role="tablist">
+    <button id="modeAsk" class="tab on" role="tab">Ask</button>
+    <button id="modeTouch" class="tab" role="tab">Touch</button>
+    <button id="modeSky" class="tab" role="tab">Sky</button>
   </div>
+  <div id="askPane" class="toolpane">
+    <div class="inline"><textarea id="taskInput" rows="1" placeholder="Tell the PC what to do…"></textarea><button id="taskGo" class="primary">Go</button></div>
+  </div>
+  <div id="keys" class="toolpane hidden">
+    <div class="muted" id="touchHint">Tap to click, hold for right-click, swipe to scroll, hold and move to drag, pinch to zoom.</div>
+    <div class="inline"><input id="typeBox" placeholder="Type on the PC…" autocomplete="off" autocapitalize="off" enterkeyhint="send"><button id="typeGo">Type</button></div>
+    <div class="keyrow">
+      <button data-key="enter">Enter</button><button data-key="backspace">⌫</button><button data-key="escape">Esc</button><button data-key="tab">Tab</button><button data-key="delete">Del</button>
+      <button data-key="left">←</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="right">→</button>
+      <button data-mod="ctrl">Ctrl</button><button data-mod="alt">Alt</button><button data-mod="shift">Shift</button><button data-mod="win">Win</button>
+    </div>
+    <div class="keyrow">
+      <button data-combo="win">Start</button><button data-combo="alt+tab">Switch app</button><button data-combo="win+d">Desktop</button><button data-combo="ctrl+c">Copy</button><button data-combo="ctrl+v">Paste</button><button data-combo="ctrl+z">Undo</button><button data-combo="ctrl+a">Select all</button><button data-combo="ctrl+s">Save</button><button data-combo="alt+f4">Close window</button><button data-combo="ctrl+shift+escape">Task Manager</button>
+    </div>
+  </div>
+  <div id="skyPane" class="toolpane hidden">
+    <div class="inline"><select id="skyWin" aria-label="App on the PC"></select><button id="skyRefresh">Refresh</button></div>
+    <div id="skySel" class="skytext muted"></div>
+    <div id="skyActions" class="keyrow hidden">
+      <button data-sky="fix_grammar">Fix grammar</button><button data-sky="rewrite">Rewrite</button><button data-sky="shorter">Shorter</button><button data-sky="formal">Formal</button><button data-sky="casual">Casual</button><button data-sky="translate">Translate…</button><button data-sky="explain">Explain</button>
+    </div>
+    <div id="skyLangRow" class="inline hidden"><input id="skyLang" placeholder="Language, e.g. Hindi" autocomplete="off"><button id="skyLangGo">Translate</button></div>
+    <div id="skyAskRow" class="inline hidden"><input id="skyPrompt" placeholder="Or say what to do with it…" autocomplete="off"><button id="skyAsk">Ask</button></div>
+    <div id="skyResult" class="skytext hidden"></div>
+    <div id="skyDone" class="inline hidden"><button id="skyReplace" class="primary">Replace on the PC</button><button id="skyUndo">Undo</button></div>
+    <div id="skyNote" class="status"></div>
+  </div>
+  <div id="controlOff" class="toolpane muted hidden">To use this, turn on <b>Allow paired phones to control this PC</b> in WinAssist → Settings → Phone on the PC.</div>
 </section>
 
 <section id="settings" class="hidden">
@@ -145,5 +176,6 @@
 <script src="vendor/nacl-fast.min.js"></script>
 <script src="app.js"></script>
 <script src="settings.js"></script>
+<script src="control.js"></script>
 </body>
 </html>
