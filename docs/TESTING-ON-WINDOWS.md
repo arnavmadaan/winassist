@@ -66,6 +66,10 @@ On a real PC and phone:
 - [ ] Phone on mobile data (Wi-Fi off) still works
 - [ ] Ask "delete …" on the phone: dialog on PC and card on phone; answer on one, the other updates
 - [ ] Screen view is readable; with control on, tap opens a Start menu item, typing works
+- [ ] Touch on a real phone: double tap, hold for right-click, swipe scrolls a web page, hold and move drags a window, pinch zooms
+- [ ] Two monitors: the picker switches, taps land on the right monitor (also with different scaling)
+- [ ] Ask: "open Notepad and write a shopping list", then a task in your browser, with your real model
+- [ ] Sky: select text in Word or a browser, Fix grammar, Replace on the PC, Undo
 - [ ] Remove the phone in Settings: phone disconnects and can't reconnect without a new QR
 - [ ] Restart WinAssist: the address changes; re-scan works
 - [ ] Add to home screen (Android Chrome / iOS Safari) opens full screen

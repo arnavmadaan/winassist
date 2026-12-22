@@ -219,9 +219,11 @@ impl App {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 UiEvent::Agent(e) => self.on_agent(e),
-                UiEvent::Confirm(req, id) => {
+                UiEvent::Confirm { req, id, raise } => {
                     self.confirms.push_back((req, id));
-                    crate::tray_show(ctx);
+                    if raise {
+                        crate::tray_show(ctx);
+                    }
                 }
                 UiEvent::OverlayConfirm(req, tx) => {
                     if self.overlay.wants_paint() {
@@ -271,6 +273,7 @@ impl App {
         // Approvals answered on a phone (or cancelled) close here too.
         let approvals = &self.remote.hub.approvals;
         self.confirms.retain(|(_, id)| approvals.is_pending(*id));
+        self.overlay.confirms.retain(|(_, tx)| !tx.is_closed());
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
@@ -836,7 +839,7 @@ impl App {
             ui.checkbox(&mut d.cfg.remote.enabled, "Let my phone reach WinAssist (chat, approvals, screen)");
             ui.add_enabled_ui(d.cfg.remote.enabled, |ui| {
                 crate::release_ui::phone_address(ui, &mut d.cfg.remote, &mut d.token_input);
-                ui.checkbox(&mut d.cfg.remote.allow_control, "Allow paired phones to control the mouse and keyboard");
+                ui.checkbox(&mut d.cfg.remote.allow_control, "Allow paired phones to control this PC (mouse, keyboard and apps)");
                 ui.checkbox(&mut d.cfg.remote.confirm_all_from_phone, "Ask before every change requested from a phone");
                 ui.horizontal(|ui| {
                     ui.label("Port");
@@ -1004,6 +1007,8 @@ impl App {
         };
         let mut open = true;
         let used = !self.remote.pairing_open();
+        let mut allow = self.cfg.remote.allow_control;
+        let mut toggled = false;
         egui::Window::new("Pair a phone").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             match &p.link {
                 Err(e) => {
@@ -1013,6 +1018,12 @@ impl App {
                     ui.label("Scan with your phone's camera, then open the link. The code works once and expires in 5 minutes.");
                     if let Some(t) = &p.qr {
                         ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(260.0, 260.0)));
+                    }
+                    if ui
+                        .checkbox(&mut allow, "Let my phones control this PC: mouse, keyboard and apps")
+                        .changed()
+                    {
+                        toggled = true;
                     }
                     ui.horizontal(|ui| {
                         if ui.button("Copy link").clicked() {
@@ -1027,6 +1038,22 @@ impl App {
                 }
             }
         });
+        if toggled {
+            self.cfg.remote.allow_control = allow;
+            if let Some(d) = self.settings.as_mut() {
+                d.cfg.remote.allow_control = allow;
+            }
+            if let Err(e) = self.cfg.save() {
+                self.items
+                    .push(Item::Error(format!("Could not save settings: {e}")));
+            }
+            self.remote
+                .apply(&self.cfg.remote, &self.cfg.provider.model);
+            self.remote.set_config(&self.cfg, Some("PC"));
+            let _ = self
+                .cmd
+                .send(Command::UpdateConfig(Box::new(self.cfg.clone())));
+        }
         if !open {
             self.pair = None;
         }

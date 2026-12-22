@@ -1,6 +1,7 @@
 //! The Windows backend: UI Automation on a dedicated thread, plus raw Win32
 //! for windows, clipboard, input, capture and the highlight border.
 
+mod awake;
 mod capture;
 pub mod clipboard;
 pub mod foreground;
@@ -8,6 +9,8 @@ mod highlight;
 pub mod input;
 mod thread;
 mod uia;
+
+pub use awake::KeepAwake;
 
 use crate::refs::RefTable;
 use assistant_core::screen::*;
@@ -137,12 +140,16 @@ impl ScreenBackend for WinBackend {
     async fn foreground(&self) -> ScreenResult<TargetWindow> {
         blocking(|| {
             let h = foreground::foreground_hwnd();
-            if foreground::is_own(h) {
-                return Err(ScreenError::Failed(
-                    "WinAssist itself is in front; switch to the app first".into(),
-                ));
+            if !h.0.is_null() && !foreground::is_own(h) {
+                return window_info(h);
             }
-            window_info(h)
+            // WinAssist itself (or nothing) is in front: use the app behind it.
+            match foreground::next_app_window() {
+                Some(h) => window_info(h),
+                None => Err(ScreenError::Failed(
+                    "no app window is open; open the app first".into(),
+                )),
+            }
         })
         .await
     }

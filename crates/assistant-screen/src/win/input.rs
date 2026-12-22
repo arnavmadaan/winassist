@@ -255,6 +255,35 @@ pub fn click(x: i32, y: i32, button: MouseButton, double: bool) -> ScreenResult<
     Ok(())
 }
 
+/// Press at one point, move to another in steps and release. The steps are
+/// spaced out because apps ignore a drag that happens within one frame.
+pub fn drag(from: (i32, i32), to: (i32, i32)) -> ScreenResult<()> {
+    const STEPS: i32 = 16;
+    let mv = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    let at = |x: i32, y: i32| {
+        let (ax, ay) = abs(x, y);
+        mouse(mv, ax, ay, 0)
+    };
+    send(&[at(from.0, from.1)])?;
+    std::thread::sleep(Duration::from_millis(30));
+    send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)])?;
+    let moved = (1..=STEPS).try_for_each(|i| {
+        std::thread::sleep(Duration::from_millis(12));
+        send(&[at(
+            from.0 + (to.0 - from.0) * i / STEPS,
+            from.1 + (to.1 - from.1) * i / STEPS,
+        )])
+    });
+    std::thread::sleep(Duration::from_millis(40));
+    // Always let go of the button, even if a move failed.
+    send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)]).and(moved)
+}
+
+/// Tap the Windows key (opens Start).
+pub fn win_key() -> ScreenResult<()> {
+    send(&[key(VK_LWIN, false), key(VK_LWIN, true)])
+}
+
 /// Mouse wheel at a point; positive `notches` scroll down.
 pub fn wheel(x: i32, y: i32, notches: i32) -> ScreenResult<()> {
     let (ax, ay) = abs(x, y);

@@ -14,12 +14,49 @@ def quick(content):
     if "shorter" in head:
         return "Report by tomorrow, please?"
     return "Hi! Could you send me the report by tomorrow? Thanks! (" + str(len(text)) + " chars in)"
+def control(msgs):
+    # A chat task that may operate apps (from a paired phone): a fixed plan per
+    # request, one step per call. None = not one of these requests.
+    i = max(n for n, m in enumerate(msgs) if m["role"] == "user")
+    asked = str(msgs[i]["content"]).split("\nUser: ")[-1].split("\n", 1)[-1].lower()
+    done = [c["function"]["name"] for m in msgs[i:] for c in (m.get("tool_calls") or [])]
+    last = json.loads(msgs[-1]["content"]) if msgs[-1]["role"] == "tool" else {}
+    if "error" in last:
+        return reply("I didn't do that: " + last["error"])
+    def ref(*want):
+        for l in last.get("outline", "").splitlines():
+            p = l.split()
+            if len(p) > 1 and all(w in l for w in want[1:]) and p[1] in want[0]:
+                return p[0]
+        return "e0"
+    if "notepad" in asked:
+        plan = [("app_open", lambda: {"target": "notepad"}), ("window_wait", lambda: {"text": "notepad"}),
+                ("screen_snapshot", lambda: {}), ("ui_set_text", lambda: {"ref": ref(("edit", "document")), "text": "Hello from my phone"})]
+        end = "I opened Notepad and wrote your message."
+    elif "write a reply" in asked:
+        plan = [("screen_snapshot", lambda: {}), ("ui_set_text", lambda: {"ref": ref(("edit",), "Reply"), "text": "See you Friday"})]
+        end = "I wrote the reply. It isn't sent yet."
+    elif "clear the inbox" in asked:
+        plan = [("screen_snapshot", lambda: {}), ("ui_click", lambda: {"ref": ref(("button",), "Delete all")})]
+        end = "The inbox is empty now."
+    elif "close the window" in asked:
+        plan = [("ui_keys", lambda: {"combo": "Alt+F4"})]
+        end = "Closed it."
+    else:
+        return None
+    if len(done) == len(plan):
+        return reply(end)
+    name, args = plan[len(done)]
+    return call(name, args())
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         msgs = body["messages"]; last = msgs[-1]
         first = msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else ""
-        if "<text app=" in str(last.get("content")) and not body.get("tools"):
+        steps = control(msgs) if "You can operate the apps" in first and body.get("tools") else None
+        if steps:
+            msg = steps
+        elif "<text app=" in str(last.get("content")) and not body.get("tools"):
             # Overlay quick action (Rewrite / Fix grammar / ...): no tools, plain text back.
             msg = reply(quick(str(last["content"])))
         elif "<selection app=" in str(last.get("content")) and not body.get("tools"):
@@ -40,7 +77,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] in ("ui_toggle", "ui_click"):
             r = json.loads(last["content"])
             msg = reply("I didn't do that: " + r["error"]) if "error" in r else reply("Dark mode is on now.")
-        elif last["role"] == "user" and "<screen " in str(last.get("content")) and ("dark" in str(last["content"]).lower() or "clear" in str(last["content"]).lower()):
+        elif last["role"] == "user" and "on-screen overlay" in first and "<screen " in str(last.get("content")) and ("dark" in str(last["content"]).lower() or "clear" in str(last["content"]).lower()):
             msg = call("screen_snapshot", {})
         elif last["role"] == "tool":
             prev_call = msgs[-2]["tool_calls"][0]["function"]["name"]
@@ -62,7 +99,7 @@ class H(http.server.BaseHTTPRequestHandler):
             else:
                 msg = reply("Done.")
         else:
-            t = last["content"].lower()
+            t = last["content"].split("\nUser: ")[-1].lower()
             if "dark mode" in t:
                 msg = call("theme_set", {"mode": "dark"})
             elif "wi-fi off" in t or "wifi off" in t:

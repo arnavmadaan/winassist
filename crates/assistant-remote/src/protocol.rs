@@ -30,9 +30,36 @@ pub enum PhoneMsg {
         fps: Option<u32>,
         #[serde(default)]
         max_width: Option<u32>,
+        /// Index into the list sent as [`PcMsg::Monitors`]; 0 is the primary.
+        #[serde(default)]
+        monitor: usize,
+    },
+    /// The phone has drawn this frame. Once a phone acknowledges frames, the
+    /// PC stops sending while two are still on their way, so a slow link shows
+    /// the present instead of a growing backlog.
+    FrameAck {
+        seq: u64,
     },
     /// Remote input (only honoured when "allow control" is on).
     Input(InputEvent),
+    /// Sky from the phone: read the app in front on the PC and its selected
+    /// text. Answered with [`PcMsg::SkyContext`]. This and the messages below
+    /// need "allow control".
+    SkyContext,
+    /// Run a quick action on the selection read last.
+    SkyQuick {
+        action: SkyAction,
+    },
+    /// Put `text` in place of that selection.
+    SkyReplace {
+        text: String,
+    },
+    /// Undo the last replace.
+    SkyUndo,
+    /// Bring a window to the front, then answer like `SkyContext`.
+    FocusWindow {
+        hwnd: u64,
+    },
     /// Run one settings tool directly, without the model (phone Settings
     /// screen). Only tools in [`PHONE_TOOLS`] are accepted; the normal risk
     /// assessment and approval rules still apply.
@@ -62,6 +89,41 @@ pub enum PhoneMsg {
         config: ConfigUpdate,
     },
     Ping,
+}
+
+/// What a phone can ask Sky to do with the selected text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkyAction {
+    Rewrite,
+    Shorter,
+    FixGrammar,
+    Formal,
+    Casual,
+    Explain,
+    Translate {
+        to: String,
+    },
+    /// The user's own words about the selection.
+    Custom {
+        prompt: String,
+    },
+}
+
+/// An open window on the PC.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WindowEntry {
+    pub hwnd: u64,
+    pub app: String,
+    pub title: String,
+}
+
+/// A monitor of the PC, in pixels.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MonitorInfo {
+    pub w: u32,
+    pub h: u32,
+    pub primary: bool,
 }
 
 /// Tools the phone Settings screen may call directly.
@@ -159,7 +221,7 @@ pub struct ConfigUpdate {
     pub api_key: Option<String>,
 }
 
-/// Coordinates are normalised to 0..1 of the primary screen.
+/// Coordinates are normalised to 0..1 of the monitor being shown.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InputEvent {
@@ -179,6 +241,7 @@ pub enum InputEvent {
         x1: f32,
         y1: f32,
     },
+    /// Wheel notches; positive scrolls down.
     Scroll {
         x: f32,
         y: f32,
@@ -187,6 +250,7 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// A key or chord such as "enter", "Ctrl+C", "Alt+Tab" or "win".
     Key {
         key: String,
     },
@@ -260,6 +324,37 @@ pub enum PcMsg {
         jpeg: String,
     },
     ScreenError {
+        text: String,
+    },
+    /// The PC's monitors, sent when the screen stream starts.
+    Monitors {
+        list: Vec<MonitorInfo>,
+        current: usize,
+    },
+    /// What is in front on the PC (after `SkyContext` or `FocusWindow`).
+    SkyContext {
+        app: String,
+        title: String,
+        /// The selected text, shortened for display.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<String>,
+        /// Can the selection be replaced in place?
+        editable: bool,
+        /// Why nothing could be read, if so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        windows: Vec<WindowEntry>,
+    },
+    /// Result of a quick action.
+    SkyResult {
+        label: String,
+        text: String,
+        /// The text is meant to replace the selection (otherwise an answer).
+        replace: bool,
+    },
+    /// Outcome of a replace, undo or failed Sky request.
+    SkyNote {
+        ok: bool,
         text: String,
     },
     /// Result of a [`PhoneMsg::Tool`] or [`PhoneMsg::Wallpaper`] request.
@@ -337,6 +432,10 @@ impl PcMsg {
                 | Self::AssistantDelta { .. }
                 | Self::Frame { .. }
                 | Self::ScreenError { .. }
+                | Self::Monitors { .. }
+                | Self::SkyContext { .. }
+                | Self::SkyResult { .. }
+                | Self::SkyNote { .. }
                 | Self::Pong
                 | Self::Hello { .. }
                 | Self::ToolResult { .. }
@@ -387,9 +486,22 @@ mod tests {
             PhoneMsg::Screen {
                 on: true,
                 fps: None,
-                max_width: None
+                max_width: None,
+                monitor: 0
             }
         );
+        let m: PhoneMsg = serde_json::from_value(
+            json!({"t": "sky_quick", "action": {"kind": "translate", "to": "Hindi"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            m,
+            PhoneMsg::SkyQuick {
+                action: SkyAction::Translate { to: "Hindi".into() }
+            }
+        );
+        let m: PhoneMsg = serde_json::from_value(json!({"t": "sky_context"})).unwrap();
+        assert_eq!(m, PhoneMsg::SkyContext);
         assert!(serde_json::from_value::<PhoneMsg>(json!({"t": "rm_rf"})).is_err());
         let m: PhoneMsg = serde_json::from_value(
             json!({"t": "tool", "req": 7, "name": "theme_set", "args": {"mode": "dark"}}),

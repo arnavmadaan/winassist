@@ -5,7 +5,7 @@
 use crate::crypto::Session;
 use crate::hub::Hub;
 use crate::pairing::{HelloFrame, Pairing};
-use crate::protocol::{InputEvent, PcMsg, PhoneMsg};
+use crate::protocol::{InputEvent, MonitorInfo, PcMsg, PhoneMsg};
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -25,13 +25,20 @@ struct Assets;
 
 /// Captures the screen for the phone viewer.
 pub trait ScreenSource: Send + Sync {
-    /// JPEG bytes, width, height.
-    fn capture(&self, max_width: u32) -> Result<(Vec<u8>, u32, u32), String>;
+    /// The monitors, primary first.
+    fn monitors(&self) -> Vec<MonitorInfo>;
+    /// JPEG bytes, width, height of one monitor.
+    fn capture(&self, monitor: usize, max_width: u32) -> Result<(Vec<u8>, u32, u32), String>;
+    /// Keep the PC awake until the returned guard is dropped.
+    fn keep_awake(&self) -> Option<Box<dyn Send>> {
+        None
+    }
 }
 
 /// Applies remote input. Only called when control is allowed.
 pub trait InputSink: Send + Sync {
-    fn apply(&self, ev: &InputEvent) -> Result<(), String>;
+    /// Coordinates in `ev` are relative to `monitor`.
+    fn apply(&self, ev: &InputEvent, monitor: usize) -> Result<(), String>;
 }
 
 pub struct ServerState {
@@ -179,7 +186,9 @@ async fn session(socket: WebSocket, st: Arc<ServerState>) -> anyhow::Result<()> 
     // 3. Screen stream state for this phone.
     let mut screen_on = false;
     let mut max_width = 1280u32;
-    let mut frame_seq = 0u64;
+    let mut monitor = 0usize;
+    let mut awake: Option<Box<dyn Send>> = None;
+    let mut flow = FrameFlow::default();
     let mut frame_tick = tokio::time::interval(Duration::from_millis(250));
     frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revoke_check = tokio::time::interval(Duration::from_secs(5));
@@ -197,25 +206,39 @@ async fn session(socket: WebSocket, st: Arc<ServerState>) -> anyhow::Result<()> 
                 };
                 match m {
                     PhoneMsg::Ping => tx.send(send(&mut s, &PcMsg::Pong)).await?,
-                    PhoneMsg::Screen { on, fps: f, max_width: w } => {
+                    PhoneMsg::Screen { on, fps: f, max_width: w, monitor: m } => {
                         screen_on = on && st.screen.is_some();
                         if on && st.screen.is_none() {
                             tx.send(send(&mut s, &PcMsg::ScreenError { text: "screen sharing is not available on this PC".into() })).await?;
                         }
+                        if let Some(src) = st.screen.as_ref().filter(|_| screen_on) {
+                            let list = src.monitors();
+                            monitor = if m < list.len() { m } else { 0 };
+                            if awake.is_none() {
+                                awake = src.keep_awake();
+                            }
+                            tx.send(send(&mut s, &PcMsg::Monitors { list, current: monitor })).await?;
+                        } else {
+                            awake = None;
+                        }
+                        flow.restart();
                         let fps = f.unwrap_or(4).clamp(1, 10);
                         max_width = w.unwrap_or(1280).clamp(320, 2560);
                         frame_tick = tokio::time::interval(Duration::from_millis(1000 / fps as u64));
                         frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     }
+                    PhoneMsg::FrameAck { seq } => flow.ack(seq),
                     PhoneMsg::Input(ev) => {
                         let allowed = st.allow_control.load(Ordering::SeqCst);
                         match (&st.input, allowed) {
                             (Some(sink), true) => {
                                 let sink = sink.clone();
-                                let r = tokio::task::spawn_blocking(move || sink.apply(&ev)).await?;
+                                let r = tokio::task::spawn_blocking(move || sink.apply(&ev, monitor)).await?;
                                 if let Err(e) = r {
                                     tx.send(send(&mut s, &PcMsg::ScreenError { text: e })).await?;
                                 }
+                                // Show the effect soon instead of at the next regular frame.
+                                frame_tick.reset_after(Duration::from_millis(80));
                             }
                             _ => tx.send(send(&mut s, &PcMsg::ScreenError {
                                 text: "remote control is off; turn it on in WinAssist Settings > Phone".into(),
@@ -239,12 +262,13 @@ async fn session(socket: WebSocket, st: Arc<ServerState>) -> anyhow::Result<()> 
                 }
             }
             _ = frame_tick.tick(), if screen_on => {
+                if !flow.may_send() { continue }
                 let src = st.screen.clone().expect("checked");
                 let w = max_width;
-                match tokio::task::spawn_blocking(move || src.capture(w)).await? {
+                match tokio::task::spawn_blocking(move || src.capture(monitor, w)).await? {
                     Ok((jpeg, w, h)) => {
-                        frame_seq += 1;
-                        let m = PcMsg::Frame { seq: frame_seq, w, h, jpeg: crate::crypto::b64(&jpeg) };
+                        let Some(seq) = flow.next(&jpeg) else { continue };
+                        let m = PcMsg::Frame { seq, w, h, jpeg: crate::crypto::b64(&jpeg) };
                         tx.send(send(&mut s, &m)).await?;
                     }
                     Err(e) => {
@@ -262,6 +286,53 @@ async fn session(socket: WebSocket, st: Arc<ServerState>) -> anyhow::Result<()> 
         }
     }
     Ok(())
+}
+
+/// Decides which frames one phone gets: none that look like the last one, and
+/// none while two are still on their way.
+#[derive(Default)]
+struct FrameFlow {
+    seq: u64,
+    /// `None` until the phone acknowledges its first frame (older phone pages
+    /// never do; they get every frame).
+    acked: Option<u64>,
+    last_sent: Option<Instant>,
+    last_hash: Option<u64>,
+}
+
+impl FrameFlow {
+    const MAX_IN_FLIGHT: u64 = 2;
+    /// Give up waiting for a lost acknowledgement after this long.
+    const STALL: Duration = Duration::from_secs(4);
+
+    fn ack(&mut self, seq: u64) {
+        if seq <= self.seq {
+            self.acked = self.acked.max(Some(seq));
+        }
+    }
+    /// The next frame is sent even if it looks the same (new viewer/monitor).
+    fn restart(&mut self) {
+        self.last_hash = None;
+    }
+    fn may_send(&self) -> bool {
+        self.acked
+            .is_none_or(|a| self.seq - a < Self::MAX_IN_FLIGHT)
+            || self.last_sent.is_none_or(|t| t.elapsed() > Self::STALL)
+    }
+    /// The number for this frame, or `None` if it shows nothing new.
+    fn next(&mut self, jpeg: &[u8]) -> Option<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        jpeg.hash(&mut h);
+        let hash = Some(h.finish());
+        if hash == self.last_hash {
+            return None;
+        }
+        self.last_hash = hash;
+        self.last_sent = Some(Instant::now());
+        self.seq += 1;
+        Some(self.seq)
+    }
 }
 
 /// Render `text` as a QR code into an RGBA image (black on white, 4-module quiet zone).
@@ -287,4 +358,35 @@ pub fn qr_rgba(text: &str, scale: usize) -> Option<(Vec<u8>, usize)> {
         }
     }
     Some((img, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_skip_repeats_and_wait_for_a_slow_phone() {
+        let mut f = FrameFlow::default();
+        assert_eq!(f.next(b"a"), Some(1));
+        assert_eq!(f.next(b"a"), None, "nothing changed");
+        f.restart();
+        assert_eq!(f.next(b"a"), Some(2), "a new viewer needs a frame");
+        assert_eq!(f.next(b"b"), Some(3));
+        assert!(
+            f.may_send(),
+            "a phone that never acknowledges gets them all"
+        );
+        f.ack(1);
+        assert!(!f.may_send(), "two frames are still on their way");
+        f.ack(2);
+        assert!(f.may_send());
+        f.ack(99); // nonsense from the phone is ignored
+        assert_eq!(f.next(b"c"), Some(4));
+        assert!(!f.may_send());
+        f.last_sent = Instant::now().checked_sub(Duration::from_secs(5));
+        assert!(
+            f.may_send(),
+            "a lost acknowledgement must not freeze the picture"
+        );
+    }
 }

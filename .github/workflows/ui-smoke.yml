@@ -130,6 +130,8 @@ jobs:
           if [ -d phone ]; then
             printf '\n# Phone access (week 3)\n' >> README.md
             for f in phone/*.png; do printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
+            printf '\n# Operating the PC from the phone\n' >> README.md
+            for f in phone/control/*.png; do [ -f "$f" ] && printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
             [ -f phone/settings-checks.md ] && printf '\n# Phone Settings screen\n\n| check | pass |\n|---|---|\n' >> README.md && cat phone/settings-checks.md >> README.md
             for f in phone/settings/*.png; do [ -f "$f" ] && printf '\n## %s\n<img src="%s" width="360">\n' "$f" "$f" >> README.md; done
           fi

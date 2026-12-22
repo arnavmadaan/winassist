@@ -126,6 +126,8 @@ ScreenBackend (Windows: UI Automation via `uiautomation`, SendInput, PrintWindow
 - The overlay is an *immediate* viewport created on each summon instead of a
   hidden deferred one; with eframe 0.38 this avoids keeping a second window
   alive and the measured summon-to-draw time is still ~10 ms (ADR-028).
+- Approvals also appear on paired phones; whoever answers first wins. The same
+  assistant is available from the phone, see [phone-control.md](phone-control.md).
 - Screenshot consent is per overlay session ("once"), not "always for this app".
 - The overlay doesn't collapse to a pill while the agent runs, and the
   approval card shows text, not a cropped screenshot with the click point.

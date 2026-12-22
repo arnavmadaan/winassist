@@ -165,8 +165,12 @@ async fn main() {
 
 struct LogInput;
 impl assistant_remote::server::InputSink for LogInput {
-    fn apply(&self, ev: &assistant_remote::protocol::InputEvent) -> Result<(), String> {
-        println!("INPUT {}", serde_json::to_string(ev).unwrap());
+    fn apply(
+        &self,
+        ev: &assistant_remote::protocol::InputEvent,
+        monitor: usize,
+    ) -> Result<(), String> {
+        println!("INPUT {monitor} {}", serde_json::to_string(ev).unwrap());
         Ok(())
     }
 }

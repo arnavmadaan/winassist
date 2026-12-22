@@ -51,12 +51,40 @@ $code = $LASTEXITCODE
 Shot "desktop-after-phone"
 Write-Host "installer still there: $(Test-Path (Join-Path $dl 'old-installer.exe')) (expected False: the phone approved the delete)"
 
+# Operate Notepad from the phone: a task, a denied Alt+F4, shortcuts, typing,
+# and Sky's fix-and-replace. Notepad windows left by earlier smoke steps on this
+# VM would be picked instead of the one the task opens, so close them.
+function NewLink {
+  Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+  return (Get-Content $link -Raw)
+}
+if ($env:GITHUB_ACTIONS) { Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue }
+$env:WINDOWS = "1"
+node tools\remote-smoke\control.cjs (NewLink) (Join-Path $Out "control")
+$code3 = $LASTEXITCODE
+Shot "desktop-after-phone-control"
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class NP {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string cls, string title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, StringBuilder l);
+  public static string Text(IntPtr top) {
+    IntPtr e = FindWindowEx(top, IntPtr.Zero, "Edit", null);
+    if (e == IntPtr.Zero) e = FindWindowEx(top, IntPtr.Zero, "RichEditD2DPT", null);
+    var sb = new StringBuilder(4096); SendMessage(e, 0x000D, (IntPtr)4096, sb); return sb.ToString();
+  }
+}
+"@
+$np = Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -First 1
+$npText = if ($np) { [NP]::Text($np.MainWindowHandle).Trim() } else { "(Notepad is not running)" }
+Write-Host "Notepad now contains: $npText"
+$npOk = ($npText -eq "Hey, can you send me the report by tomorrow? Thanks.")
+if ($env:GITHUB_ACTIONS) { Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue }
+
 # Phone Settings screen: change Windows settings and WinAssist settings from
 # the phone, then check the registry and config.json on the PC.
-Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
-$url2 = Get-Content $link -Raw
+$url2 = NewLink
 $extra = Join-Path $env:USERPROFILE "PhoneAdded"; New-Item -ItemType Directory -Force $extra | Out-Null
-$env:WINDOWS = "1"
 node tools\remote-smoke\phone-settings.cjs $url2 (Join-Path $Out "settings") $extra
 $code2 = $LASTEXITCODE
 Start-Sleep -Seconds 2
@@ -66,6 +94,7 @@ $adv = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explore
 $wall = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
 $cfg = Get-Content (Join-Path $cfgDir "config.json") -Raw | ConvertFrom-Json
 $checks = [ordered]@{
+  "app operated from phone (Notepad text)" = $npOk
   "dark mode set from phone" = ($p.AppsUseLightTheme -eq 0)
   "taskbar left set from phone" = ($adv.TaskbarAl -eq 0)
   "phone photo is the wallpaper" = ($wall -like "*\wallpapers\phone-*.jpg")
@@ -84,17 +113,16 @@ $checks.GetEnumerator() | ForEach-Object { "| $($_.Key) | $($_.Value) |" } | Set
 # Speak into the phone (browser microphone fed by a WAV) over the same tunnel;
 # Whisper transcribes on the PC side. Browsers need https for the microphone,
 # so there is nothing to test in LAN mode.
-$code3 = 0
+$code4 = 0
 $say = Join-Path $env:TEMP "voice-say.wav"
 if ($mode -eq "cloudflare" -and (Test-Path $say)) {
   $sayPhone = Join-Path $env:TEMP "voice-say-phone.wav"
   python tools\voice-smoke\pad.py $say $sayPhone 1 4
   $stt = Start-Process python -ArgumentList "-u", "tools\voice-smoke\stt_server.py", "--whisper", "base.en" -RedirectStandardOutput "$env:TEMP\stt-phone.log" -PassThru -WindowStyle Hidden
   for ($i = 0; $i -lt 90 -and -not ((Get-Content "$env:TEMP\stt-phone.log" -ErrorAction SilentlyContinue) -match "READY"); $i++) { Start-Sleep -Seconds 1 }
-  Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
   $env:EXPECT_APPROVAL = "1"  # the settings test turned on "ask before every change"
-  node tools\voice-smoke\phone-voice.cjs (Get-Content $link -Raw) $sayPhone $Out
-  $code3 = $LASTEXITCODE
+  node tools\voice-smoke\phone-voice.cjs (NewLink) $sayPhone $Out
+  $code4 = $LASTEXITCODE
   Get-Content "$env:TEMP\stt-phone.log"
   Stop-Process -Id $stt.Id -ErrorAction SilentlyContinue
 } else { Write-Host "SKIP phone voice (mode $mode)" }
@@ -103,5 +131,5 @@ Get-Content (Join-Path $cfgDir "winassist.log") -ErrorAction SilentlyContinue | 
 if ($env:GITHUB_STEP_SUMMARY) { "## Phone access`n`nTransport: **$mode**. Playwright exit code: $code." | Add-Content $env:GITHUB_STEP_SUMMARY }
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
 Stop-Process -Id $mock.Id -ErrorAction SilentlyContinue
-if ($code -ne 0 -or $code2 -ne 0 -or $code3 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, voice flow exit $code3, failed checks $failed"; exit 1 }
+if ($code -ne 0 -or $code2 -ne 0 -or $code3 -ne 0 -or $code4 -ne 0 -or $failed -gt 0) { Write-Host "phone flow exit $code, settings flow exit $code2, control flow exit $code3, voice flow exit $code4, failed checks $failed"; exit 1 }
 if (Test-Path (Join-Path $dl 'old-installer.exe')) { Write-Host "delete approved on the phone did not happen"; exit 1 }
