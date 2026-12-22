@@ -22,13 +22,31 @@ pub struct UiaThread {
     own_pid: u32,
 }
 
+/// Windows sometimes answers the very first UI Automation call with an
+/// unspecified error (seen on CI when two threads started it at once). Without
+/// a retry that would switch screen reading off until the app is restarted.
+fn start_uia(refs: Arc<Mutex<RefTable>>, own_pid: u32) -> Result<UiaState, String> {
+    const ATTEMPTS: u32 = 5;
+    let mut attempt = 1;
+    loop {
+        match UiaState::new(refs.clone(), own_pid) {
+            Err(e) if attempt < ATTEMPTS => {
+                tracing::warn!(attempt, "UI Automation did not start, trying again: {e}");
+                std::thread::sleep(Duration::from_millis(100 * u64::from(attempt)));
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
 fn spawn(refs: Arc<Mutex<RefTable>>, own_pid: u32) -> Result<mpsc::Sender<Job>, String> {
     let (tx, rx) = mpsc::channel::<Job>();
     let (ready_tx, ready_rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("winassist-uia".into())
         .spawn(move || {
-            let mut st = match UiaState::new(refs, own_pid) {
+            let mut st = match start_uia(refs, own_pid) {
                 Ok(s) => {
                     let _ = ready_tx.send(Ok(()));
                     s
