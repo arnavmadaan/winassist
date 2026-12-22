@@ -63,6 +63,11 @@ pub struct OpenAiAssembler {
 }
 
 impl OpenAiAssembler {
+    /// The reply ended on purpose (rather than the connection dropping).
+    pub fn complete(&self) -> bool {
+        self.done || self.finish_reason.is_some()
+    }
+
     /// Returns new visible text, if any.
     pub fn feed(&mut self, data: &str) -> Result<Option<String>, String> {
         let data = data.trim();
@@ -74,7 +79,7 @@ impl OpenAiAssembler {
             return Ok(None);
         }
         let v: Value = serde_json::from_str(data).map_err(|e| e.to_string())?;
-        if let Some(e) = v.get("error") {
+        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             return Err(e
                 .get("message")
                 .and_then(Value::as_str)
@@ -98,19 +103,31 @@ impl OpenAiAssembler {
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for c in calls {
-                let i = c
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(self.calls.len().saturating_sub(1) as u64)
-                    as usize;
+                let id = c
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|i| !i.is_empty());
+                let i = match c.get("index").and_then(Value::as_u64) {
+                    // A bogus index must not make us allocate forever.
+                    Some(i) if i > 255 => return Err("bad tool call index".into()),
+                    Some(i) => i as usize,
+                    // No index (some local servers): a new id starts a new call.
+                    None => match self.calls.last() {
+                        Some(last) if id.is_none_or(|id| id == last.0) => self.calls.len() - 1,
+                        _ => self.calls.len(),
+                    },
+                };
                 while self.calls.len() <= i {
                     self.calls.push(Default::default());
                 }
                 let slot = &mut self.calls[i];
-                if let Some(id) = c.get("id").and_then(Value::as_str) {
+                if let Some(id) = id {
                     slot.0 = id.to_string();
                 }
-                if let Some(n) = c.pointer("/function/name").and_then(Value::as_str) {
+                if let Some(n) = c.pointer("/function/name").and_then(Value::as_str)
+                    && slot.1 != n
+                {
+                    // Some servers repeat the full name in every chunk.
                     slot.1.push_str(n);
                 }
                 if let Some(a) = c.pointer("/function/arguments").and_then(Value::as_str) {
@@ -149,6 +166,58 @@ impl OpenAiAssembler {
             "choices": [{"message": Value::Object(msg), "finish_reason": self.finish_reason}],
             "usage": self.usage.unwrap_or(Value::Null),
         })
+    }
+}
+
+/// OpenAI Responses API events. The last event carries the whole response, so
+/// only the visible text is followed along the way.
+#[derive(Default)]
+pub struct ResponsesAssembler {
+    items: Vec<Value>,
+    response: Option<Value>,
+    pub done: bool,
+}
+
+impl ResponsesAssembler {
+    pub fn feed(&mut self, data: &str) -> Result<Option<String>, String> {
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            return Ok(None);
+        }
+        let mut v: Value = serde_json::from_str(data).map_err(|e| e.to_string())?;
+        match v.get("type").and_then(Value::as_str).unwrap_or_default() {
+            "response.output_text.delta" | "response.refusal.delta" => {
+                return Ok(v
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.is_empty())
+                    .map(String::from));
+            }
+            "response.output_item.done" => self.items.push(v["item"].take()),
+            "response.completed" | "response.incomplete" | "response.failed" => {
+                self.response = Some(v["response"].take());
+                self.done = true;
+            }
+            "error" => {
+                return Err(v
+                    .pointer("/error/message")
+                    .or_else(|| v.get("message"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| v.to_string()));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// The equivalent non-streaming response, if the stream got to its end.
+    pub fn finish(self) -> Option<Value> {
+        let mut r = self.response?;
+        if r["output"].as_array().is_none_or(Vec::is_empty) {
+            r["output"] = Value::Array(self.items);
+        }
+        Some(r)
     }
 }
 
@@ -231,8 +300,7 @@ impl AnthropicAssembler {
                     && b.get("type").and_then(Value::as_str) == Some("tool_use")
                     && !raw.trim().is_empty()
                 {
-                    b["input"] = serde_json::from_str(raw)
-                        .unwrap_or_else(|_| json!({"__invalid_json": raw}));
+                    b["input"] = super::parse_arguments(raw);
                 }
             }
             "message_delta" => {
@@ -262,6 +330,8 @@ impl AnthropicAssembler {
     }
 
     pub fn finish(mut self) -> Value {
+        // A block left open by a dropped or cut-off stream never got its
+        // input; `parse_response` checks the stop reason before using it.
         self.message
             .insert("content".into(), Value::Array(self.blocks));
         Value::Object(self.message)
@@ -330,6 +400,27 @@ mod tests {
             json!({"reasoning_content": "think more"})
         );
         assert_eq!((r.usage.input_tokens, r.usage.output_tokens), (12, 5));
+    }
+
+    #[test]
+    fn openai_stream_without_indexes() {
+        let mut a = OpenAiAssembler::default();
+        for d in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"x","arguments":"{\"n\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"x","arguments":"1}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"b","function":{"name":"y","arguments":"{}"}}]}}]}"#,
+        ] {
+            a.feed(d).unwrap();
+        }
+        assert!(!a.complete(), "no finish_reason and no [DONE] yet");
+        a.feed(r#"{"error":null,"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+            .unwrap();
+        assert!(a.complete());
+        let r = openai_compat::parse_response("custom", &a.finish()).unwrap();
+        let c = &r.message.tool_calls;
+        assert_eq!(c.len(), 2);
+        assert_eq!((c[0].name.as_str(), c[1].name.as_str()), ("x", "y"));
+        assert_eq!(c[0].arguments, json!({"n": 1}));
     }
 
     #[test]

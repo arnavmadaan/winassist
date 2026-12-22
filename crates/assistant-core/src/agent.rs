@@ -166,6 +166,14 @@ impl Agent {
                 emit(AgentEvent::AssistantText(msg.content.clone()));
             }
             let calls = msg.tool_calls.clone();
+            if calls.is_empty() && msg.content.trim().is_empty() {
+                // An empty assistant message would make later requests invalid.
+                emit(AgentEvent::Error(
+                    "The model sent an empty reply. Try asking again.".into(),
+                ));
+                emit(AgentEvent::TurnDone);
+                return Ok(());
+            }
             history.push(msg);
             if calls.is_empty() {
                 emit(AgentEvent::TurnDone);

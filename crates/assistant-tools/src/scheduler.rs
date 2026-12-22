@@ -257,6 +257,11 @@ impl TypedTool for ScheduleCreate {
 Use alarm_set for simple reminders instead.";
     fn assess(&self, a: &CreateArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
         task_xml(a, &current_user())?;
+        if let Trigger::Once { at } = &a.trigger
+            && parse_at(at)? <= chrono::Local::now().naive_local()
+        {
+            return Err(ToolError::InvalidArgs(format!("{at} is in the past")));
+        }
         let args = if a.args.is_empty() {
             String::new()
         } else {

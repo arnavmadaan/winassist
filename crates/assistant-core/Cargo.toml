@@ -19,4 +19,5 @@ reqwest.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util", "net", "io-util"] }
+rustls.workspace = true

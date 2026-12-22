@@ -27,10 +27,13 @@ Users can switch to Low/High reasoning or to `deepseek-v4-pro` in Settings.
 
 ## OpenAI
 
-OpenAI's model page features "GPT-6.3 Astra" (flagship) and "GPT-6 Luna"
-(cost-efficient); exact API ids were inferred from URL slugs (`gpt-6.3-astra`,
-`gpt-6-luna`) and **need verifying with a real key**. The page lists Responses
-API support; WinAssist uses Chat Completions, which may need revisiting.
+*Updated 2026-12-22.* `gpt-6-luna` and `gpt-6.3-astra` are the documented ids.
+Chat Completions supports function calling only with `reasoning_effort: none`;
+the default is `medium`, and Astra does not accept `none`, so WinAssist's
+original Chat Completions requests with tools would be rejected. The Responses API
+has no such limit. With `store: false`, reasoning items carry
+`encrypted_content` and must be replayed. Tool schemas need an explicit
+`strict: false`.
 
 ## Anthropic
 
