@@ -34,11 +34,10 @@ Copies in use only trust the key they were built with. If the private key is
 lost, users must install the next version by hand.
 
 ### Where releases are published
-The app reads `releases/latest/download/latest.json` of this repository. That
-only works for users once the repository is public: GitHub answers "not found"
-for private ones. The alternative is a separate public repository just for
-releases; then change `FEED` in `crates/assistant-app/src/updater.rs`,
-`RELEASES` in `release_ui.rs`, and the addresses in `release.yml`.
+The app reads `releases/latest/download/latest.json` of this repository, which
+has been public since 2026-12-22. To move releases elsewhere, change `FEED` in
+`crates/assistant-app/src/updater.rs`, `RELEASES` in `release_ui.rs`, and the
+addresses in `release.yml`.
 
 ### Code signing
 Unsigned, Windows SmartScreen warns about the installer. Options, as of
@@ -60,6 +59,20 @@ one of these is set:
   tool). The workflow reads it from the secret of the same name.
 * `WINASSIST_SIGN_THUMBPRINT`: a certificate in the Windows certificate store,
   for signing on your own PC with `tools/release/package.ps1`.
+
+#### Applying to SignPath Foundation
+Apply at <https://signpath.org/apply>. What they ask for and where it is:
+
+| Condition | Status |
+|---|---|
+| Public repository, OSI licence, uninstaller, product name and version in the files | Done |
+| [Code signing policy](../CODE-SIGNING-POLICY.md) linked from the README, [privacy policy](../../PRIVACY.md) shown by the installer | Done |
+| Built from source by GitHub Actions | Done |
+| Already released | **Publish the first (unsigned) release before applying** |
+| Two-factor sign-in on GitHub and SignPath | **Owner to check** |
+
+The attribution line their terms require is only true once they accept, so add
+it to the policy then.
 
 SignPath signs through its own GitHub action instead of a command, so choosing
 it means adding that step to `release.yml`.

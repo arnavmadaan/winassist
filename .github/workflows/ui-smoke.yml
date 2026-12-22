@@ -98,7 +98,8 @@ jobs:
           path: screenshots/
       # Also publish the screenshots to a branch so they can be viewed on github.com.
       - name: Publish screenshots to the ui-screenshots branch
-        if: always()
+        # Pull requests from forks get a read-only token and can't push.
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         shell: bash
         run: |
           [ -d screenshots ] || exit 0
