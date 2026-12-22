@@ -17,6 +17,8 @@ use tokio::sync::mpsc;
 
 struct Running {
     settings: RemoteSettings,
+    /// Cloudflare tunnel token in use, to notice when it is replaced.
+    token: Option<String>,
     server: tokio::task::JoinHandle<()>,
     tunnel: Tunnel,
 }
@@ -32,6 +34,18 @@ pub struct Remote {
     /// The saved settings, for the phone Settings screen.
     config: Mutex<Config>,
     tools: Mutex<Vec<ToolInfo>>,
+}
+
+const TUNNEL_TOKEN_TARGET: &str = "WinAssist/cloudflare-tunnel-token";
+
+/// The saved Cloudflare tunnel token (Credential Manager on Windows).
+pub fn tunnel_token() -> Option<String> {
+    crate::secrets::read_named(TUNNEL_TOKEN_TARGET)
+}
+
+pub fn save_tunnel_token(pasted: &str) -> Result<(), String> {
+    let t = assistant_remote::permanent::clean_token(pasted)?;
+    crate::secrets::write_named(TUNNEL_TOKEN_TARGET, &t).map_err(|e| e.to_string())
 }
 
 const KEY_TARGET: &str = "WinAssist/phone-pairing-key";
@@ -157,14 +171,19 @@ impl Remote {
         self.allow_control.store(s.allow_control, Ordering::SeqCst);
         *self.hub.hello.lock().unwrap() = PcMsg::Hello {
             pc_name: pc_name(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::updater::VERSION.into(),
             model: model.into(),
             allow_control: s.allow_control,
         };
+        let token = (s.transport == RemoteTransport::CloudflareNamed)
+            .then(tunnel_token)
+            .flatten();
         let mut running = self.running.lock().unwrap();
         let same = running.as_ref().is_some_and(|r| {
             r.settings.transport == s.transport
                 && r.settings.port == s.port
+                && r.settings.hostname == s.hostname
+                && r.token == token
                 && !r.server.is_finished()
         });
         if s.enabled && same {
@@ -195,7 +214,7 @@ impl Remote {
         let st = Arc::new(st);
         let bind = match s.transport {
             RemoteTransport::Lan => std::net::Ipv4Addr::UNSPECIFIED,
-            RemoteTransport::Cloudflare => std::net::Ipv4Addr::LOCALHOST,
+            _ => std::net::Ipv4Addr::LOCALHOST,
         };
         let (port, err) = (s.port, self.server_error.clone());
         let _guard = self.handle.enter();
@@ -216,9 +235,17 @@ impl Remote {
         let tunnel = match s.transport {
             RemoteTransport::Lan => Tunnel::lan(port),
             RemoteTransport::Cloudflare => Tunnel::cloudflare(self.data_dir.join("bin"), port),
+            RemoteTransport::Tailscale => Tunnel::tailscale(port),
+            RemoteTransport::CloudflareNamed => Tunnel::cloudflare_named(
+                self.data_dir.join("bin"),
+                port,
+                &s.hostname,
+                token.clone(),
+            ),
         };
         *running = Some(Running {
             settings: s.clone(),
+            token,
             server,
             tunnel,
         });
@@ -245,6 +272,7 @@ impl Remote {
             )),
             TunnelState::Starting(s) => Err(format!("Still starting: {s}…")),
             TunnelState::Failed(e) => Err(e),
+            TunnelState::NeedsAction { text, .. } => Err(text),
             TunnelState::Stopped => Err("Turn on phone access and save first.".into()),
         }
     }

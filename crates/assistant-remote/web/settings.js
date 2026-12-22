@@ -186,7 +186,7 @@
     for (const [id, label] of v.services) { const o = document.createElement("option"); o.value = id; o.textContent = label; vs.appendChild(o); }
     vs.value = v.service; $("cfgVoiceSend").checked = v.auto_send; $("cfgVoiceState").textContent = v.status;
     const r = c.remote;
-    $("cfgRemote").textContent = `${r.transport === "lan" ? "Same Wi-Fi only" : "From anywhere (Cloudflare)"} · mouse and keyboard control ${r.allow_control ? "allowed" : "off"} · ${r.confirm_all_from_phone ? "asks before every change from a phone" : "asks before risky changes"}`;
+    $("cfgRemote").textContent = `${{ lan: "Same Wi-Fi only", tailscale: "Permanent address (Tailscale)", cloudflare_named: "Permanent address (your domain)" }[r.transport] || "From anywhere (temporary address)"} · mouse and keyboard control ${r.allow_control ? "allowed" : "off"} · ${r.confirm_all_from_phone ? "asks before every change from a phone" : "asks before risky changes"}`;
     $("cfgStatus").textContent = by ? "Changed on " + by + "." : "";
   }
   function fillModels(kind) {

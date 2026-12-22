@@ -1,6 +1,7 @@
 // Speak into the phone page with a fake microphone that plays a WAV file.
 // usage: node phone-voice.cjs <pair-url> <speech.wav> <out-dir> [expected-tool-text]
 // The spoken text must come back, be sent, and lead to the expected action.
+// EXPECT_APPROVAL=1: the PC asks before every change, so speaking alone must not act.
 const { chromium, devices } = require("playwright");
 const fs = require("fs"), path = require("path");
 const [url, wav, out = "screenshots/voice", want = "dark mode"] = process.argv.slice(2);
@@ -16,7 +17,11 @@ fs.mkdirSync(out, { recursive: true });
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   const shot = (n) => page.screenshot({ path: `${out}/${n}.png` });
-  const step = async (name, fn) => { process.stdout.write(`- ${name} … `); await fn(); console.log("ok"); };
+  const step = async (name, fn) => {
+    process.stdout.write(`- ${name} … `);
+    try { await fn(); } catch (e) { await shot("phone-failed").catch(() => {}); throw e; }
+    console.log("ok");
+  };
   const idle = () => page.waitForSelector("#voiceBar.hidden", { state: "attached", timeout: 90000 });
 
   await step("pair", async () => { await page.goto(url); await page.waitForSelector("#dot.on", { timeout: 30000 }); await page.waitForTimeout(500); });
@@ -33,6 +38,13 @@ fs.mkdirSync(out, { recursive: true });
     await idle();
     await page.waitForFunction((n) => document.querySelectorAll(".msg.user").length > n, before, { timeout: 15000 });
     console.log("heard:", JSON.stringify(await page.locator(".msg.user").last().innerText()));
+    if (process.env.EXPECT_APPROVAL) {
+      const allow = page.locator(".confirm button:has-text('Allow')").last();
+      await allow.waitFor({ timeout: 20000 });
+      if ((await page.locator(".tool.ok").count()) !== toolsBefore) throw new Error("acted before the approval");
+      await shot("phone-1b-approval");
+      await allow.click();
+    }
     await page.waitForFunction((n) => document.querySelectorAll(".tool.ok").length > n, toolsBefore, { timeout: 20000 });
     const t = await page.locator(".tool.ok").last().innerText();
     if (!t.toLowerCase().includes(want)) throw new Error(`expected "${want}", got "${t}"`);

@@ -318,6 +318,35 @@ session; the PC transcribes.
 browsers' built-in speech recognition is missing or unreliable in some and
 sends audio to the browser vendor.
 
+## ADR-045 · Permanent phone address through Tailscale Funnel or a named tunnel (2026-12-22)
+**Choice:** offer Tailscale Funnel (free, no domain) and a Cloudflare named
+tunnel (own domain) next to the temporary quick tunnel, which stays the
+default because it needs no account.
+**Why:** both give a fixed https address without a server to run, and the
+phone needs no app. A relay of our own would mean hosting costs and a service
+to look after. Free ngrok addresses show visitors a warning page first.
+Tailscale runs in foreground mode so nothing stays public after WinAssist
+quits.
+
+## ADR-046 · Signed update feed, installed on click (2026-12-22)
+**Choice:** a release carries `latest.json` plus an Ed25519 signature; the app
+checks it at start and every 12 hours, downloads in the background and runs
+the normal installer when the user clicks *Restart to update*.
+**Why:** the signature means the download host doesn't have to be trusted, and
+it works without a code-signing certificate. Reusing the Inno installer keeps
+one install path. Never restarting unasked matters for an app that may be in
+the middle of a task or hold alarms. Feed address, key and version are fixed at
+build time (`WINASSIST_UPDATE_FEED`, `WINASSIST_UPDATE_PUBKEY`,
+`WINASSIST_BUILD_VERSION`), which lets the test build trust a throwaway key
+without adding a run-time switch to the real app.
+
+## ADR-047 · Releases are drafts, and signing is a pluggable step (2026-12-22)
+**Choice:** the Release workflow only prepares a draft. `tools/release/sign.ps1`
+signs with a certificate from the Windows store or any command.
+**Why:** publishing is the owner's decision. Which signing service fits depends
+on the owner's country and on whether the repo is public, so the scripts don't
+assume one; the test signs with a self-signed certificate through the same path.
+
 ## ADR-050 · OpenAI through the Responses API (2026-12-22)
 **Choice:** `openai_responses.rs` for OpenAI; Chat Completions stays for
 DeepSeek and custom servers.

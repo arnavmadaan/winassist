@@ -4,8 +4,9 @@
 #    as a microphone (WASAPI). Windows' own text-to-speech provides the voice.
 #  - stt_server.py transcribes with Whisper behind the same API as OpenAI and Groq.
 #  1. No microphone: the talk hotkey gives a clear message.
-#  2. Ctrl+Alt+V in the chat window, "Switch to dark mode": Windows goes dark.
-#  3. Ctrl+Alt+V over Notepad: the overlay opens, listens and acts.
+#  2. Microphone blocked by Windows' privacy setting: says where to allow it.
+#  3. Ctrl+Alt+V in the chat window, "Switch to dark mode": Windows goes dark.
+#  4. Ctrl+Alt+V over Notepad: the overlay opens, listens and acts.
 # Results go to $Out\voice-results.txt; the job fails on any FAIL.
 param([string]$Exe = "target\release\winassist.exe", [string]$Out = "screenshots")
 $ErrorActionPreference = "Stop"
@@ -82,7 +83,24 @@ $null = WaitFor { [Mic.Api]::waveInGetNumDevs() -gt 0 } 30
 Check "virtual-microphone" ([Mic.Api]::waveInGetNumDevs() -gt 0) "VB-CABLE recording devices: $([Mic.Api]::waveInGetNumDevs())"
 $player = New-Object System.Media.SoundPlayer $say
 
-# 2. Chat window.
+# 2. The privacy switch for desktop apps, off and then on again.
+function MicAccess($value) {
+  foreach ($root in "HKLM:", "HKCU:") {
+    foreach ($sub in "", "\NonPackaged") {
+      $k = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$sub"
+      if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+      Set-ItemProperty $k Value $value
+    }
+  }
+}
+MicAccess "Deny"
+$app = StartApp
+$null = $wsh.AppActivate("WinAssist"); Start-Sleep -Milliseconds 500; Talk; Start-Sleep -Seconds 3
+Shot "20b-voice-blocked"
+Check "blocked-microphone-message" ((Get-Content $log -Raw) -match "voice: Windows is blocking the microphone") "points to the privacy setting"
+MicAccess "Allow"
+
+# 3. Chat window.
 Set-ItemProperty $personalize AppsUseLightTheme 1
 $app = StartApp
 $null = $wsh.AppActivate("WinAssist"); Start-Sleep -Milliseconds 500; Talk; Start-Sleep -Milliseconds 700
@@ -92,7 +110,7 @@ Check "microphone-recorded-and-transcribed" ((Heard 1) -match "(?i)dark mode") (
 Check "spoken-command-ran" (WaitFor { (Get-ItemProperty $personalize).AppsUseLightTheme -eq 0 } 15) "Windows is in dark mode"
 Shot "22-voice-dark-mode"
 
-# 3. Overlay, summoned by the talk hotkey over another app.
+# 4. Overlay, summoned by the talk hotkey over another app.
 $doc = Join-Path $env:TEMP "voice-note.txt"; Set-Content $doc "shopping list" -NoNewline
 $np = Start-Process notepad $doc -PassThru; Start-Sleep -Seconds 3
 $null = $wsh.AppActivate("voice-note"); Start-Sleep -Milliseconds 500; Talk; Start-Sleep -Milliseconds 900

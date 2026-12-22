@@ -116,6 +116,21 @@ pub fn glob_match(pattern: &str, s: &str) -> bool {
     }
 }
 
+/// Keeping WinAssist itself up to date.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Look for a new version now and then and download it. Installing always
+    /// waits for a click.
+    pub automatic: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub provider: ProviderProfile,
@@ -139,15 +154,22 @@ pub struct Config {
     /// Phone access (week 3).
     #[serde(default)]
     pub remote: RemoteSettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
 }
 
 /// How the phone reaches this PC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteTransport {
-    /// Cloudflare quick tunnel: works from anywhere, no account.
+    /// Cloudflare quick tunnel: works from anywhere, no account, but the
+    /// address changes at every start.
     #[default]
     Cloudflare,
+    /// Tailscale Funnel: a permanent address, free account.
+    Tailscale,
+    /// Cloudflare named tunnel: a permanent address on the user's own domain.
+    CloudflareNamed,
     /// Same network only: http://<LAN IP>:port.
     Lan,
 }
@@ -160,6 +182,10 @@ pub struct RemoteSettings {
     pub transport: RemoteTransport,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// The address for [`RemoteTransport::CloudflareNamed`], e.g.
+    /// "pc.example.com". The tunnel token lives in Credential Manager.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hostname: String,
     /// Let paired phones move the mouse and type.
     #[serde(default)]
     pub allow_control: bool,
@@ -178,6 +204,7 @@ impl Default for RemoteSettings {
             enabled: false,
             transport: RemoteTransport::Cloudflare,
             port: default_port(),
+            hostname: String::new(),
             allow_control: false,
             confirm_all_from_phone: false,
         }
@@ -203,6 +230,7 @@ impl Default for Config {
             overlay: OverlayConfig::default(),
             voice: VoiceConfig::default(),
             remote: RemoteSettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -258,6 +286,7 @@ mod tests {
         assert_eq!(c.provider.reasoning, Reasoning::Off);
         assert!(!c.remote.enabled);
         assert_eq!(c.remote.port, 18765);
+        assert!(c.updates.automatic);
         assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
         assert_eq!(c.voice, VoiceConfig::default());
         assert!(c.provider.supports_images());

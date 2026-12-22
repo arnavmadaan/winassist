@@ -69,7 +69,9 @@ phone (AudioWorklet) ─ E2E ──┘
 * `tools/voice-smoke/phone-voice.cjs`: phone page with Chromium's fake microphone.
 * `tools/voice-smoke/run.ps1` (Windows CI): Windows text-to-speech is played
   into a virtual sound card, recorded through WASAPI, transcribed by Whisper
-  and acted on. `tools/remote-smoke/run.ps1` does the same from the phone page
-  over the Cloudflare tunnel.
+  and acted on. It also checks the messages for a missing microphone and for one
+  blocked in Windows' privacy settings. `tools/remote-smoke/run.ps1` does the
+  same from the phone page over the Cloudflare tunnel, with "ask before every
+  change" on, so the spoken command waits for a tap.
 * Not covered: the live DeepSeek, OpenAI and Groq services (no key in CI) and
   a physical microphone.

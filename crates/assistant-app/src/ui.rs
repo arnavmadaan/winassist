@@ -5,14 +5,13 @@ use crate::secrets;
 use crate::voice::{Target, Voice};
 use crate::worker::{Command, OverlayEvent, UiEvent};
 use assistant_core::agent::ConfirmRequest;
-use assistant_core::config::{Config, ProviderProfile, RemoteTransport};
+use assistant_core::config::{Config, ProviderProfile};
 use assistant_core::llm::{ProviderKind, Reasoning};
 use assistant_core::policy::{ConfirmMode, Risk};
 use assistant_core::screen::PixelPolicy;
 use assistant_core::speech::SpeechService;
 use assistant_core::{AgentEvent, ToolRegistry};
 use assistant_remote::protocol::PcMsg;
-use assistant_remote::tunnel::TunnelState;
 use assistant_tools::alarms::{Alarm, AlarmStore};
 use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, ViewportCommand};
 use std::collections::VecDeque;
@@ -55,6 +54,7 @@ struct SettingsDraft {
     cfg: Config,
     key_input: String,
     voice_key: String,
+    token_input: String,
     new_root: String,
     status: String,
 }
@@ -78,6 +78,7 @@ pub struct App {
     tokens: (u64, u64),
     confirms: VecDeque<(ConfirmRequest, u64)>,
     remote: Arc<crate::remote::Remote>,
+    updates: Arc<crate::updater::Updater>,
     pair: Option<PairView>,
     fired: VecDeque<Alarm>,
     /// When the alarm sound started, while it plays.
@@ -110,6 +111,7 @@ impl App {
         registry: Arc<ToolRegistry>,
         quitting: Arc<AtomicBool>,
         remote: Arc<crate::remote::Remote>,
+        updates: Arc<crate::updater::Updater>,
         default_target: u64,
         voice: Voice,
     ) -> Self {
@@ -167,6 +169,7 @@ impl App {
             tokens: (0, 0),
             confirms: VecDeque::new(),
             remote,
+            updates,
             pair: None,
             fired: VecDeque::new(),
             ringing: None,
@@ -206,6 +209,7 @@ impl App {
             cfg: self.cfg.clone(),
             key_input: String::new(),
             voice_key: String::new(),
+            token_input: String::new(),
             new_root: String::new(),
             status: String::new(),
         });
@@ -668,7 +672,7 @@ impl App {
         let mut open = true;
         let mut save = false;
         let mut pair_clicked = false;
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(true).default_width(440.0).max_width(ctx.content_rect().width() - 24.0).constrain(true).show(ctx, |ui| {
+        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(true).default_width(440.0).max_width(ctx.content_rect().width() - 24.0).constrain(true).vscroll(true).default_height(ctx.content_rect().height() - 60.0).max_height(ctx.content_rect().height() - 60.0).show(ctx, |ui| {
             ui.heading("Model provider");
             let before = d.cfg.provider.kind;
             egui::ComboBox::from_label("Provider").selected_text(d.cfg.provider.kind.label()).show_ui(ui, |ui| {
@@ -831,10 +835,7 @@ impl App {
             ui.heading("Phone");
             ui.checkbox(&mut d.cfg.remote.enabled, "Let my phone reach WinAssist (chat, approvals, screen)");
             ui.add_enabled_ui(d.cfg.remote.enabled, |ui| {
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut d.cfg.remote.transport, RemoteTransport::Cloudflare, "From anywhere (Cloudflare tunnel)");
-                    ui.radio_value(&mut d.cfg.remote.transport, RemoteTransport::Lan, "Same Wi-Fi only");
-                });
+                crate::release_ui::phone_address(ui, &mut d.cfg.remote, &mut d.token_input);
                 ui.checkbox(&mut d.cfg.remote.allow_control, "Allow paired phones to control the mouse and keyboard");
                 ui.checkbox(&mut d.cfg.remote.confirm_all_from_phone, "Ask before every change requested from a phone");
                 ui.horizontal(|ui| {
@@ -843,12 +844,7 @@ impl App {
                 });
             });
             let state = self.remote.state();
-            ui.label(match &state {
-                TunnelState::Stopped => "Off.".to_string(),
-                TunnelState::Starting(s) => format!("Starting: {s}…"),
-                TunnelState::Online(u) => format!("Online at {u} · {} phone(s) connected", self.remote.phones_connected()),
-                TunnelState::Failed(e) => format!("Problem: {e}"),
-            });
+            crate::release_ui::phone_status(ui, &state, self.remote.phones_connected());
             if ui.add_enabled(state.url().is_some(), egui::Button::new("Pair a phone…")).clicked() {
                 pair_clicked = true;
             }
@@ -901,6 +897,8 @@ impl App {
             if cfg!(windows) {
                 ui.checkbox(&mut d.cfg.start_at_login, "Start WinAssist when I sign in (quietly, in the tray)");
             }
+            ui.separator();
+            crate::release_ui::updates(ui, &self.updates, &mut d.cfg.updates);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Save settings").strong()).clicked() {
@@ -909,7 +907,15 @@ impl App {
                 ui.label(&d.status);
             });
         });
+        if save
+            && let Err(e) =
+                crate::release_ui::save_phone_address(&mut d.cfg.remote, &mut d.token_input)
+        {
+            d.status = e;
+            save = false;
+        }
         if save {
+            self.updates.set_automatic(d.cfg.updates.automatic);
             if d.cfg.start_at_login != crate::autostart::is_enabled()
                 && let Err(e) = crate::autostart::set(d.cfg.start_at_login)
             {
@@ -1149,6 +1155,20 @@ impl eframe::App for App {
         self.painted = self.painted.saturating_add(1);
         let ctx = ui.ctx().clone();
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        if matches!(self.updates.state(), crate::updater::State::Ready(..)) {
+            let mut quit = false;
+            egui::Panel::top("update").show(ui, |ui| {
+                let mut error = None;
+                quit = crate::release_ui::update_bar(ui, &self.updates, self.busy, &mut error);
+                if let Some(e) = error {
+                    self.items.push(Item::Error(e));
+                }
+            });
+            if quit {
+                self.quitting.store(true, Ordering::SeqCst);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
         egui::Panel::bottom("composer").show(ui, |ui| {
             ui.add_space(4.0);
             self.composer(ui);

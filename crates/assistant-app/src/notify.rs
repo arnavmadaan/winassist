@@ -28,6 +28,10 @@ pub fn alarm(a: &Alarm, ringing: bool) {
     imp::show(title, &a.label, is_loud(a), ringing);
 }
 
+pub fn info(title: &str, body: &str) {
+    imp::show(title, body, false, false);
+}
+
 #[cfg(windows)]
 mod imp {
     use tauri_winrt_notification::{Duration, LoopableSound, Sound, Toast};

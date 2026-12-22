@@ -92,6 +92,7 @@ if ($mode -eq "cloudflare" -and (Test-Path $say)) {
   $stt = Start-Process python -ArgumentList "-u", "tools\voice-smoke\stt_server.py", "--whisper", "base.en" -RedirectStandardOutput "$env:TEMP\stt-phone.log" -PassThru -WindowStyle Hidden
   for ($i = 0; $i -lt 90 -and -not ((Get-Content "$env:TEMP\stt-phone.log" -ErrorAction SilentlyContinue) -match "READY"); $i++) { Start-Sleep -Seconds 1 }
   Remove-Item $link; for ($i = 0; $i -lt 30 -and -not (Test-Path $link); $i++) { Start-Sleep -Seconds 1 }
+  $env:EXPECT_APPROVAL = "1"  # the settings test turned on "ask before every change"
   node tools\voice-smoke\phone-voice.cjs (Get-Content $link -Raw) $sayPhone $Out
   $code3 = $LASTEXITCODE
   Get-Content "$env:TEMP\stt-phone.log"

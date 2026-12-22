@@ -349,9 +349,15 @@ mod source {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         use cpal::{Error, ErrorKind, SampleFormat};
 
+        const BLOCKED: &str = "Windows is blocking the microphone. Turn on \"Let desktop apps access your microphone\" in Settings > Privacy & security > Microphone.";
+
         fn explain(e: &Error) -> String {
+            // WASAPI refusals arrive as a generic error carrying E_ACCESSDENIED.
+            if e.to_string().contains("-2147024891") {
+                return BLOCKED.into();
+            }
             match e.kind() {
-                ErrorKind::PermissionDenied => "Windows is blocking the microphone. Turn on \"Let desktop apps access your microphone\" in Settings > Privacy & security > Microphone.".into(),
+                ErrorKind::PermissionDenied => BLOCKED.into(),
                 ErrorKind::DeviceBusy => "Another app is using the microphone exclusively.".into(),
                 ErrorKind::DeviceNotAvailable => "The microphone was disconnected.".into(),
                 _ => format!("Could not use the microphone: {e}"),

@@ -7,7 +7,8 @@ scanning a QR code. No account, no app store, no server to rent.
 ## Using it
 
 1. On the PC: **Settings → Phone**, tick **Let my phone reach WinAssist**,
-   keep **From anywhere (Cloudflare tunnel)**, and **Save settings**. The
+   keep **Temporary address** (or pick a [permanent one](#permanent-address)),
+   and **Save settings**. The
    status line turns to *Online at https://….trycloudflare.com* after a few
    seconds (the first time, WinAssist downloads `cloudflared`, ~55 MB).
 2. Click **Pair a phone…** and scan the QR code with the phone's camera.
@@ -26,6 +27,39 @@ scanning a QR code. No account, no app store, no server to rent.
 
 Options: *Same Wi-Fi only* (LAN mode, `http://<PC IP>:18765`), the port, and
 *Ask before every change requested from a phone*.
+
+## Permanent address
+
+The temporary address changes at every start, and browsers keep the phone's
+key per address, so the phone has to be paired again. Two choices keep the
+address, and so the pairing:
+
+| | Tailscale (Funnel) | Own domain (Cloudflare) |
+|---|---|---|
+| Address | `https://<pc>.<tailnet>.ts.net` | `https://pc.example.com` |
+| Cost | Free account | Free account, plus a domain |
+| On the phone | Nothing to install | Nothing to install |
+
+**Tailscale.** Pick *Permanent address, free* and save. Settings then says
+what is missing, one step at a time, each with a link: install Tailscale, sign
+in, allow Funnel once. The first time, the address can take up to 10 minutes
+to work (public DNS). Funnel is a beta feature with bandwidth limits.
+
+**Own domain.** The domain must be on Cloudflare. Under *Networking >
+Tunnels*, create a tunnel and paste the install command it shows into Settings
+(WinAssist takes the token out of it; nothing gets installed as a service).
+Then add a *published application* for the address with the service
+`http://localhost:18765`. WinAssist opens the address itself and says so if it
+doesn't lead back here.
+
+Pair the phone once more after switching, because the address is new.
+
+Details: `crates/assistant-remote/src/permanent.rs`. Tailscale runs in
+foreground mode, so the address closes when WinAssist quits and existing
+`tailscale serve` settings are never changed; if port 443 is taken it uses
+8443 or 10000. The Cloudflare token is kept in Credential Manager and handed
+over in an environment variable, not on the command line. On Windows both
+helpers are in a job object, so they end even if WinAssist crashes.
 
 ## Phone Settings screen
 
@@ -102,10 +136,11 @@ phone browser ──wss──▶ Cloudflare edge ──▶ cloudflared ──▶
 * A new quick-tunnel address takes a few seconds to appear in DNS.
   WinAssist checks it over DNS-over-HTTPS and loads the page through it before
   showing the QR code, so a phone never scans a link that doesn't work yet.
-* The quick-tunnel address changes each time WinAssist starts, and browsers
-  keep the phone's key per address, so **re-scan the QR code after the PC
-  restarts**. A stable address (Cloudflare named tunnel or a self-hosted
-  relay) is on the roadmap.
+* The temporary address changes each time WinAssist starts, so **re-scan the
+  QR code after the PC restarts**, or use a
+  [permanent address](#permanent-address).
+* The permanent addresses are tested against stand-ins for the `tailscale` and
+  `cloudflared` programs, not against real accounts yet.
 * Screen sharing is JPEG frames over the encrypted socket (simple, works
   through any tunnel), not video; expect a few frames per second. H.264 over
   WebRTC/WebCodecs is a later upgrade.
