@@ -277,8 +277,17 @@ mod platform {
     }
     // The WLAN client handle may be used from any thread.
     unsafe impl Send for Client {}
+    unsafe impl Sync for Client {}
+
+    /// Since Windows 11 24H2, seeing networks needs Location to be on.
+    const DENIED: u32 = 5;
 
     fn err(what: &str, code: u32) -> ToolError {
+        if code == DENIED {
+            return ToolError::Failed(anyhow::anyhow!(
+                "{what}: Windows only shows Wi-Fi networks to apps when Location is on. Turn on \"Location services\" and \"Let desktop apps access your location\" in Settings > Privacy & security > Location. Saved networks can still be connected by their exact name."
+            ));
+        }
         let msg = crate::winutil::win32_msg(code);
         failed(what, msg)
     }
@@ -311,10 +320,132 @@ mod platform {
     }
 
     fn networks(c: &Client, g: &GUID) -> Result<Vec<Network>, ToolError> {
+        try_networks(c, g).map_err(|r| err("could not list Wi-Fi networks", r))
+    }
+
+    /// Name of the saved profile called `ssid`.
+    fn saved_profile(c: &Client, g: &GUID, ssid: &str) -> Option<String> {
+        let mut list: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
+        if unsafe { WlanGetProfileList(c.0, g, None, &mut list) } != 0 {
+            return None;
+        }
+        unsafe {
+            let l = &*list;
+            let items =
+                std::slice::from_raw_parts(l.ProfileInfo.as_ptr(), l.dwNumberOfItems as usize);
+            let names: Vec<String> = items.iter().map(|p| from_wide(&p.strProfileName)).collect();
+            WlanFreeMemory(list as *const _);
+            names
+                .iter()
+                .find(|n| *n == ssid)
+                .or_else(|| names.iter().find(|n| n.eq_ignore_ascii_case(ssid)))
+                .cloned()
+        }
+    }
+
+    /// The saved profile as XML, its key still encrypted by Windows.
+    fn profile_backup(c: &Client, g: &GUID, name: &str) -> Option<Vec<u16>> {
+        let n = wide(name);
+        let mut xml = windows::core::PWSTR::null();
+        let r = unsafe { WlanGetProfile(c.0, g, PCWSTR(n.as_ptr()), None, &mut xml, None, None) };
+        if r != 0 || xml.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut v = xml.as_wide().to_vec();
+            v.push(0);
+            WlanFreeMemory(xml.0 as *const _);
+            Some(v)
+        }
+    }
+
+    fn set_profile(c: &Client, g: &GUID, xml: &[u16]) -> Result<(), ToolError> {
+        let mut reason = 0u32;
+        let r = unsafe {
+            WlanSetProfile(
+                c.0,
+                g,
+                0,
+                PCWSTR(xml.as_ptr()),
+                PCWSTR::null(),
+                true,
+                None,
+                &mut reason,
+            )
+        };
+        if r != 0 {
+            return Err(failed(
+                &format!("Windows rejected the profile (reason {reason})"),
+                crate::winutil::win32_msg(r),
+            ));
+        }
+        Ok(())
+    }
+
+    fn start_connecting(c: &Client, g: &GUID, profile: &str) -> Result<(), ToolError> {
+        let pw = wide(profile);
+        let params = WLAN_CONNECTION_PARAMETERS {
+            wlanConnectionMode: wlan_connection_mode_profile,
+            strProfile: PCWSTR(pw.as_ptr()),
+            pDot11Ssid: std::ptr::null_mut(),
+            pDesiredBssidList: std::ptr::null_mut(),
+            dot11BssType: dot11_BSS_type_any,
+            dwFlags: 0,
+        };
+        match unsafe { WlanConnect(c.0, g, &params, None) } {
+            0 => Ok(()),
+            r => Err(failed(
+                "could not start connecting",
+                crate::winutil::win32_msg(r),
+            )),
+        }
+    }
+
+    /// Whether the adapter is connected to anything (works without Location).
+    fn is_connected(c: &Client, g: &GUID) -> bool {
+        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+        if unsafe { WlanEnumInterfaces(c.0, None, &mut list) } != 0 {
+            return false;
+        }
+        unsafe {
+            let l = &*list;
+            let items =
+                std::slice::from_raw_parts(l.InterfaceInfo.as_ptr(), l.dwNumberOfItems as usize);
+            let on = items
+                .iter()
+                .any(|i| i.InterfaceGuid == *g && i.isState == wlan_interface_state_connected);
+            WlanFreeMemory(list as *const _);
+            on
+        }
+    }
+
+    /// Location is off, so Windows hides the networks: use the saved profile.
+    async fn connect_blind(c: &Client, g: &GUID, ssid: &str) -> Result<Value, ToolError> {
+        let Some(profile) = saved_profile(c, g, ssid) else {
+            return Err(err(&format!("'{ssid}' is not a saved network"), DENIED));
+        };
+        start_connecting(c, g, &profile)?;
+        // The old connection can look connected for a moment.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        for _ in 0..24 {
+            if is_connected(c, g) {
+                return Ok(json!({
+                    "connected_to": profile,
+                    "note": "Windows hides the current network's name while Location is off, so this was not double-checked"
+                }));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Err(ToolError::Failed(anyhow::anyhow!(
+            "could not connect to '{profile}' within 15 s"
+        )))
+    }
+
+    fn try_networks(c: &Client, g: &GUID) -> Result<Vec<Network>, u32> {
         let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
         let r = unsafe { WlanGetAvailableNetworkList(c.0, g, 0, None, &mut list) };
         if r != 0 {
-            return Err(err("could not list Wi-Fi networks", r));
+            return Err(r);
         }
         let mut out = vec![];
         unsafe {
@@ -377,7 +508,10 @@ mod platform {
 
     pub async fn connect(ssid: &str, password: Option<&str>) -> Result<Value, ToolError> {
         let (c, g) = open()?;
-        let mut nets = networks(&c, &g)?;
+        let mut nets = match try_networks(&c, &g) {
+            Err(DENIED) => return connect_blind(&c, &g, ssid).await,
+            r => r.map_err(|r| err("could not list Wi-Fi networks", r))?,
+        };
         if find(&nets, ssid).is_none() {
             unsafe { WlanScan(c.0, &g, None, None, None) };
             tokio::time::sleep(Duration::from_secs(4)).await;
@@ -390,47 +524,19 @@ mod platform {
         })?;
         let previous = current_ssid(&c, &g);
         let mut created = false;
+        let mut backup = None;
         let profile = if n.saved && !n.profile.is_empty() && password.is_none() {
             n.profile.clone()
         } else {
             let xml = profile_xml(&n.ssid, n.auth, n.cipher, password)?;
-            let mut reason = 0u32;
-            let r = unsafe {
-                WlanSetProfile(
-                    c.0,
-                    &g,
-                    0,
-                    PCWSTR(wide(&xml).as_ptr()),
-                    PCWSTR::null(),
-                    true,
-                    None,
-                    &mut reason,
-                )
-            };
-            if r != 0 {
-                return Err(err(
-                    &format!("Windows rejected the profile (reason {reason})"),
-                    r,
-                ));
-            }
+            // A new password replaces the saved profile; keep the old one in
+            // case the new password is wrong.
+            backup = saved_profile(&c, &g, &n.ssid).and_then(|p| profile_backup(&c, &g, &p));
+            set_profile(&c, &g, &wide(&xml))?;
             created = true;
             n.ssid.clone()
         };
-        let pw = wide(&profile);
-        let r = {
-            let params = WLAN_CONNECTION_PARAMETERS {
-                wlanConnectionMode: wlan_connection_mode_profile,
-                strProfile: PCWSTR(pw.as_ptr()),
-                pDot11Ssid: std::ptr::null_mut(),
-                pDesiredBssidList: std::ptr::null_mut(),
-                dot11BssType: dot11_BSS_type_any,
-                dwFlags: 0,
-            };
-            unsafe { WlanConnect(c.0, &g, &params, None) }
-        };
-        if r != 0 {
-            return Err(err("could not start connecting", r));
-        }
+        start_connecting(&c, &g, &profile)?;
         for _ in 0..30 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             if current_ssid(&c, &g).as_deref() == Some(n.ssid.as_str()) {
@@ -441,7 +547,11 @@ mod platform {
         }
         if created {
             // Don't leave a profile with a wrong password behind.
+            let pw = wide(&profile);
             unsafe { WlanDeleteProfile(c.0, &g, PCWSTR(pw.as_ptr()), None) };
+            if let Some(old) = &backup {
+                let _ = set_profile(&c, &g, old);
+            }
         }
         Err(ToolError::Failed(anyhow::anyhow!(
             "could not connect to '{}' within 15 s{}",

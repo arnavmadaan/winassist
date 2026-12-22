@@ -15,6 +15,37 @@
   spread the whole array into one call. This also affected real photos sent as
   wallpaper.
 
+## 2026-12-22 · Everything-works pass
+
+**Fixed: model providers**
+- OpenAI: moved to the Responses API; tools were rejected before (ADR-050).
+- Claude: long screen tasks could fail once old screenshots were removed; older
+  models rejected the thinking settings.
+- All: retries for brief outages, readable errors, cut-off or dropped replies no
+  longer count as finished (ADR-051), long replies no longer stop at 180 s.
+
+**Fixed: tools and app**
+- `app_open` finds Start menu and Store apps by name, and an unknown name
+  returns an error instead of a dialog waiting on the PC (ADR-052).
+- `files_move`: a file in use is no longer left in both places; a folder can't
+  be copied into itself. `files_read` pages through long files and reads UTF-16.
+  `files_list` sorts before cutting. Search skips online-only OneDrive files.
+- Alarms ring until dismissed (ADR-053). A weekday alarm set on Friday evening
+  no longer rings on Saturday.
+- `schedule_create` rejects one-off times in the past.
+- Wi-Fi: a wrong new password no longer deletes the saved network. With
+  Location off on Windows 11 24H2+, listing explains the setting and saved
+  networks still connect by name.
+- Settings: an API key typed but not saved separately is saved with the rest.
+  Enter in the middle of a message sends it without splitting it.
+- A damaged `config.json` is kept as `config.json.broken`.
+
+**Not verified:** a real API key with any provider; the Wi-Fi changes, alarm
+sound and other hardware features on a real PC.
+
+**Known gap:** no tool connects or disconnects an already paired Bluetooth
+device; only pairing, removing and the radio switch exist.
+
 ## 2026-12-17 · Week 4: streaming, single instance, start at login, installer (PR #4)
 
 **Built**

@@ -186,6 +186,62 @@ fn stem_lower(target: &str) -> (String, String) {
     (stem, ext)
 }
 
+/// Start menu entries that open a command line or change the system.
+fn sensitive_app(name: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "command prompt",
+        "powershell",
+        "terminal",
+        "registry editor",
+        "uninstall",
+        "remove ",
+        "recovery",
+    ];
+    let n = name.to_lowercase();
+    WORDS.iter().any(|w| n.contains(w))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Could be the name of an app, as opposed to a path, file name or URL.
+fn is_app_name(target: &str) -> bool {
+    !target.contains(['/', '\\', ':', '%']) && target.chars().any(char::is_alphanumeric)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Find the Start menu app the user means: the same name, then a name that
+/// starts with it ("photoshop" for "Photoshop 2027"), then one containing it as
+/// words ("word" for "Microsoft Word"). The shortest name wins.
+fn best_app<'a>(names: impl Iterator<Item = &'a str>, wanted: &str) -> Option<usize> {
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let w = norm(wanted.trim().trim_end_matches(".exe"));
+    if w.is_empty() {
+        return None;
+    }
+    names
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let n = norm(n);
+            let rank = if n == w {
+                0
+            } else if n.starts_with(&format!("{w} ")) {
+                1
+            } else if format!(" {n} ").contains(&format!(" {w} ")) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, n.len(), i))
+        })
+        .min()
+        .map(|(.., i)| i)
+}
+
 /// Opening an app or document is easy to undo; anything that can run arbitrary
 /// code from its arguments is not.
 pub fn open_risk(a: &OpenArgs) -> Risk {
@@ -202,6 +258,7 @@ pub fn open_risk(a: &OpenArgs) -> Risk {
         || INTERPRETERS.contains(&stem.as_str())
         || SCRIPT_EXTS.contains(&ext.as_str())
         || t.contains("://")
+        || sensitive_app(&t)
     {
         Risk::Dangerous
     } else {
@@ -214,7 +271,7 @@ pub struct AppOpen;
 impl TypedTool for AppOpen {
     type Args = OpenArgs;
     const NAME: &'static str = "app_open";
-    const DESCRIPTION: &'static str = "Start a program or open a file, folder or URL with its default app (like double-clicking it).";
+    const DESCRIPTION: &'static str = "Start an app by its Start menu name (\"Spotify\", \"Calculator\") or program name, or open a file, folder or URL with its default app (like double-clicking it).";
     fn assess(&self, a: &OpenArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
         if a.target.trim().is_empty() {
             return Err(ToolError::InvalidArgs("target is empty".into()));
@@ -265,36 +322,99 @@ pub fn shell_open(target: &str) -> Result<(), ToolError> {
 
 #[cfg(windows)]
 mod platform {
-    use super::ToolError;
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Foundation::CloseHandle;
+    use super::{ToolError, best_app, is_app_name, sensitive_app};
+    use crate::winutil::{ComGuard, failed, wide};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND};
+    use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::Threading::GetProcessId;
     use windows::Win32::UI::Shell::{
-        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+        ShellExecuteExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::PCWSTR;
 
-    fn wide(s: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(s)
-            .encode_wide()
-            .chain(Some(0))
-            .collect()
+    /// Everything in the Start menu's app list, Store apps included, as
+    /// (name, id). `shell:AppsFolder\<id>` starts the app.
+    fn start_menu_apps() -> windows::core::Result<Vec<(String, String)>> {
+        fn name(i: &IShellItem, kind: SIGDN) -> Option<String> {
+            unsafe {
+                let p = i.GetDisplayName(kind).ok()?;
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as *const _));
+                s
+            }
+        }
+        let mut out = vec![];
+        unsafe {
+            let folder: IShellItem =
+                SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+            let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+            loop {
+                let mut next = [None];
+                let mut got = 0u32;
+                if items.Next(&mut next, Some(&mut got)).is_err() || got == 0 {
+                    break;
+                }
+                if let Some(i) = &next[0]
+                    && let Some(n) = name(i, SIGDN_NORMALDISPLAY)
+                    && let Some(id) = name(i, SIGDN_PARENTRELATIVEPARSING)
+                {
+                    out.push((n, id));
+                }
+            }
+        }
+        Ok(out)
     }
 
-    /// ShellExecuteEx resolves App Paths ("chrome", "winword"), file associations and URLs.
     pub fn open(
         target: &str,
         args: &[String],
         wd: Option<&std::path::Path>,
     ) -> Result<Option<u32>, ToolError> {
+        let _com = ComGuard::new();
+        let e = match execute(target, args, wd) {
+            Ok(pid) => return Ok(pid),
+            Err(e) => e,
+        };
+        let not_found = e.code() == ERROR_FILE_NOT_FOUND.to_hresult();
+        if not_found && args.is_empty() && is_app_name(target) {
+            let apps = start_menu_apps().unwrap_or_default();
+            if let Some(i) = best_app(apps.iter().map(|a| a.0.as_str()), target) {
+                let (name, id) = &apps[i];
+                // The approval was for `target`; don't widen it.
+                if sensitive_app(name) && !sensitive_app(target) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "the closest match is '{name}'; call app_open with that exact name if the user wants it"
+                    )));
+                }
+                return execute(&format!("shell:AppsFolder\\{id}"), &[], wd)
+                    .map_err(|e| failed(&format!("could not open '{name}'"), e.message()));
+            }
+            return Err(ToolError::Failed(anyhow::anyhow!(
+                "no app named '{target}' is installed"
+            )));
+        }
+        Err(failed(&format!("could not open '{target}'"), e.message()))
+    }
+
+    /// ShellExecuteEx resolves App Paths ("chrome", "winword"), file associations and URLs.
+    fn execute(
+        target: &str,
+        args: &[String],
+        wd: Option<&std::path::Path>,
+    ) -> windows::core::Result<Option<u32>> {
         let file = wide(target);
         let params = wide(&crate::winargs::join(args));
         let dir = wd.map(|d| wide(&d.to_string_lossy()));
         let verb = wide("open");
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            // NO_UI: errors go back to the model, not into a dialog that
+            // blocks until someone at the PC clicks it away.
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
             lpVerb: PCWSTR(verb.as_ptr()),
             lpFile: PCWSTR(file.as_ptr()),
             lpParameters: PCWSTR(params.as_ptr()),
@@ -305,12 +425,7 @@ mod platform {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
-            ToolError::Failed(anyhow::anyhow!(
-                "could not open '{target}': {}",
-                e.message()
-            ))
-        })?;
+        unsafe { ShellExecuteExW(&mut info) }?;
         let mut pid = None;
         if !info.hProcess.is_invalid() {
             unsafe {
@@ -479,6 +594,27 @@ mod tests {
         );
         assert_eq!(open_risk(&o("notepad", &["x.txt"])), Risk::Dangerous);
         assert_eq!(open_risk(&o("evil.bat", &[])), Risk::Dangerous);
+        assert_eq!(open_risk(&o("Command Prompt", &[])), Risk::Dangerous);
+    }
+    #[test]
+    fn apps_are_found_by_start_menu_name() {
+        let apps = [
+            "Uninstall Spotify",
+            "Spotify",
+            "Microsoft Word",
+            "WordPad",
+            "Photoshop 2027",
+            "Password Safe",
+        ];
+        let find = |w| best_app(apps.iter().copied(), w).map(|i| apps[i]);
+        assert_eq!(find("spotify"), Some("Spotify"));
+        assert_eq!(find("Spotify.exe"), Some("Spotify"));
+        assert_eq!(find("word"), Some("Microsoft Word"));
+        assert_eq!(find("photoshop"), Some("Photoshop 2027"));
+        assert_eq!(find("pass"), None, "no match inside a word");
+        assert_eq!(find("--"), None);
+        assert!(is_app_name("Visual Studio Code"));
+        assert!(!is_app_name("C:\\x\\a.exe") && !is_app_name("ms-settings:display"));
     }
     #[test]
     fn cannot_kill_self_or_protected() {

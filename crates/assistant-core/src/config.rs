@@ -221,10 +221,20 @@ impl Config {
 
     /// Load, falling back to defaults if the file is missing or unreadable.
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &std::path::Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            // The next save would overwrite it, so keep a copy to recover from.
+            let kept = path.with_extension("json.broken");
+            tracing::warn!("settings file is damaged ({e}); using defaults, copy in {kept:?}");
+            let _ = std::fs::copy(path, kept);
+            Self::default()
+        })
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -251,6 +261,18 @@ mod tests {
         assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
         assert_eq!(c.voice, VoiceConfig::default());
         assert!(c.provider.supports_images());
+    }
+
+    #[test]
+    fn damaged_settings_are_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("winassist-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        std::fs::write(&p, "{\"provider\": oops").unwrap();
+        assert!(Config::load_from(&p).close_to_tray);
+        let kept = std::fs::read_to_string(dir.join("config.json.broken")).unwrap();
+        assert!(kept.contains("oops"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

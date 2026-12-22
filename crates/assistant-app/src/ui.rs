@@ -80,6 +80,8 @@ pub struct App {
     remote: Arc<crate::remote::Remote>,
     pair: Option<PairView>,
     fired: VecDeque<Alarm>,
+    /// When the alarm sound started, while it plays.
+    ringing: Option<std::time::Instant>,
     alarms: Arc<AlarmStore>,
     registry: Arc<ToolRegistry>,
     settings: Option<SettingsDraft>,
@@ -167,6 +169,7 @@ impl App {
             remote,
             pair: None,
             fired: VecDeque::new(),
+            ringing: None,
             alarms,
             registry,
             settings: None,
@@ -252,7 +255,10 @@ impl App {
                 }
                 UiEvent::Refresh => {}
                 UiEvent::AlarmFired(a) => {
-                    crate::notify::alarm(&a);
+                    if crate::notify::is_loud(&a) && crate::notify::start_ringing() {
+                        self.ringing = Some(std::time::Instant::now());
+                    }
+                    crate::notify::alarm(&a, self.ringing.is_some());
                     self.fired.push_back(a);
                     crate::tray_show(ctx);
                 }
@@ -540,7 +546,12 @@ impl App {
                 [w, 36.0],
                 TextEdit::multiline(&mut self.input)
                     .hint_text("Ask WinAssist… (Enter to send, Shift+Enter for a new line)")
-                    .desired_rows(1),
+                    .desired_rows(1)
+                    // Plain Enter sends, so it must not add a line first.
+                    .return_key(egui::KeyboardShortcut::new(
+                        egui::Modifiers::SHIFT,
+                        egui::Key::Enter,
+                    )),
             );
             // Keep the cursor in the composer so you can just start typing.
             let idle = self.settings.is_none() && self.confirms.is_empty() && self.fired.is_empty();
@@ -549,12 +560,6 @@ impl App {
             }
             let enter = edit.has_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-            if enter {
-                // Remove the newline the key press inserted.
-                while self.input.ends_with('\n') {
-                    self.input.pop();
-                }
-            }
             if mic {
                 self.voice.button(ui, Target::Chat, egui::vec2(36.0, 36.0));
             }
@@ -620,6 +625,17 @@ impl App {
     }
 
     fn alarm_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(since) = self.ringing {
+            // Rings until dismissed, for at most five minutes.
+            const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+            let left = LIMIT.saturating_sub(since.elapsed());
+            if left.is_zero() || !self.fired.iter().any(crate::notify::is_loud) {
+                crate::notify::stop_ringing();
+                self.ringing = None;
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         let Some(a) = self.fired.front().cloned() else {
             return;
         };
@@ -641,6 +657,7 @@ impl App {
         });
         if done {
             self.fired.pop_front();
+            ctx.request_repaint();
         }
     }
 
@@ -899,8 +916,23 @@ impl App {
                 d.cfg.start_at_login = crate::autostart::is_enabled();
                 d.status = format!("Could not change start at login: {e}");
             }
+            // A pasted key counts even without pressing "Save key" first.
+            let mut key_error = None;
+            if !d.key_input.trim().is_empty() {
+                key_error = secrets::set(d.cfg.provider.kind, &d.key_input).err();
+                d.key_input.clear();
+            }
+            if !d.voice_key.trim().is_empty() {
+                key_error = secrets::set_speech(d.cfg.voice.service, &d.voice_key)
+                    .err()
+                    .or(key_error);
+                d.voice_key.clear();
+            }
             let cfg = d.cfg.clone();
             match cfg.save() {
+                Ok(()) if key_error.is_some() => {
+                    d.status = format!("Could not save key: {}", key_error.unwrap())
+                }
                 Ok(()) => d.status = "Settings saved.".into(),
                 Err(e) => d.status = format!("Could not save: {e}"),
             }
