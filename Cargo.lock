@@ -255,6 +255,7 @@ dependencies = [
  "chrono",
  "dirs",
  "reqwest",
+ "rustls",
  "schemars",
  "serde",
  "serde_json",

@@ -10,7 +10,7 @@
 
 * The model gets the current local time with every message and converts
   "in 20 minutes" / "tomorrow at 7" itself.
-* When one fires: a Windows toast (looping alarm sound for alarms), the window
+* When one fires: a Windows toast (alarms ring until dismissed, for up to 5 minutes), the window
   comes to the front with **Dismiss** / **Snooze 10 min**.
 * Stored in `%APPDATA%\WinAssist\alarms.json`. The scheduler wakes at the next
   due time, whenever alarms change, and at least every 30 s (handles sleep and

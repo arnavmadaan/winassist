@@ -327,3 +327,28 @@ or opens the wrong thing. The browser's own panning also cancelled drags.
 and skips frames identical to the last. 8 frames a second at most.
 **Why:** on a slow link frames queued up in the tunnel and the picture fell
 seconds behind the taps. An idle screen now costs no data.
+
+## ADR-050 · OpenAI through the Responses API (2026-12-22)
+**Choice:** `openai_responses.rs` for OpenAI; Chat Completions stays for
+DeepSeek and custom servers.
+**Why:** OpenAI's docs allow tools on Chat Completions only without reasoning,
+and some models can't turn reasoning off. WinAssist sends tools on every chat
+message, so OpenAI could not have worked.
+
+## ADR-051 · An unfinished reply is an error (2026-12-22)
+**Choice:** a stream that ends without the provider's finish signal, or is
+blocked or aborted, fails with an explanation; none of its tool calls run.
+**Why:** half a tool call can still be valid JSON ("delete" with a shorter
+path). Asking again is cheap, acting on half an instruction is not.
+
+## ADR-052 · Apps are also looked up by Start menu name (2026-12-22)
+**Choice:** when Windows can't resolve a name, match it against
+`shell:AppsFolder` and start `shell:AppsFolder\<id>`.
+**Why:** Store apps (Spotify, WhatsApp, Calculator) have no program name to
+run. Matches that open a command line or uninstall something are refused unless
+that exact name was asked for, because then the approval prompt appears.
+
+## ADR-053 · WinAssist plays the alarm sound itself (2026-12-22)
+**Choice:** loop a Windows alarm sound until dismissed, for at most five
+minutes; the toast is silent then.
+**Why:** a toast rings for about 25 seconds, and Do Not Disturb can hide it.
