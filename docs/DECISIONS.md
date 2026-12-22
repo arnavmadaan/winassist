@@ -294,7 +294,7 @@ registry/file access that the settings tools need; MSI/WiX is heavier for one
 exe. Inno builds in CI in seconds, supports silent install for tests, and
 lets us set the AppUserModelID on the shortcut for proper toast branding.
 
-## ADR-042 · Permanent phone address through Tailscale Funnel or a named tunnel (2026-12-22)
+## ADR-045 · Permanent phone address through Tailscale Funnel or a named tunnel (2026-12-22)
 **Choice:** offer Tailscale Funnel (free, no domain) and a Cloudflare named
 tunnel (own domain) next to the temporary quick tunnel, which stays the
 default because it needs no account.
@@ -304,7 +304,7 @@ to look after. Free ngrok addresses show visitors a warning page first.
 Tailscale runs in foreground mode so nothing stays public after WinAssist
 quits.
 
-## ADR-043 · Signed update feed, installed on click (2026-12-22)
+## ADR-046 · Signed update feed, installed on click (2026-12-22)
 **Choice:** a release carries `latest.json` plus an Ed25519 signature; the app
 checks it at start and every 12 hours, downloads in the background and runs
 the normal installer when the user clicks *Restart to update*.
@@ -316,7 +316,7 @@ build time (`WINASSIST_UPDATE_FEED`, `WINASSIST_UPDATE_PUBKEY`,
 `WINASSIST_BUILD_VERSION`), which lets the test build trust a throwaway key
 without adding a run-time switch to the real app.
 
-## ADR-044 · Releases are drafts, and signing is a pluggable step (2026-12-22)
+## ADR-047 · Releases are drafts, and signing is a pluggable step (2026-12-22)
 **Choice:** the Release workflow only prepares a draft. `tools/release/sign.ps1`
 signs with a certificate from the Windows store or any command.
 **Why:** publishing is the owner's decision. Which signing service fits depends

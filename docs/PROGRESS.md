@@ -4,10 +4,10 @@
 
 **Built**
 - Permanent phone address: Tailscale Funnel (free) or a Cloudflare named tunnel
-  (own domain), with step-by-step hints in Settings (ADR-042).
-- Auto-update: signed feed, background download, *Restart to update* (ADR-043).
+  (own domain), with step-by-step hints in Settings (ADR-045).
+- Auto-update: signed feed, background download, *Restart to update* (ADR-046).
 - Release workflow that prepares draft releases, pluggable code signing, icon
-  and version details in the exe, MIT licence file (ADR-044). See
+  and version details in the exe, MIT licence file (ADR-047). See
   [features/releases.md](features/releases.md).
 
 **Fixed**

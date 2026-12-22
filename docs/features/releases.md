@@ -70,7 +70,7 @@ it means adding that step to `release.yml`.
 `update-tool`, which writes the signed manifest.
 `crates/assistant-app/src/updater.rs` schedules checks and starts the installer
 with `/SILENT /RELAUNCH=1`. `tools/release/package.ps1` is used by both the
-workflow and the test. Reasons are in ADR-043 and ADR-044.
+workflow and the test. Reasons are in ADR-046 and ADR-047.
 
 ## Testing
 
