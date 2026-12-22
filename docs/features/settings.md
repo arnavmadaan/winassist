@@ -22,6 +22,7 @@ previous values, so "undo that" works without the model guessing.
 | `wifi_connect` | Normal | Connect by SSID. Saved networks use their profile; new WPA/WPA2/WPA3-Personal or open networks get a new profile from the given password | `WlanSetProfile` (generated profile XML) + `WlanConnect`, waits up to 15 s for the connection |
 | `wifi_disconnect` | **Dangerous** | Disconnect from Wi-Fi | `WlanDisconnect` |
 | `bluetooth_list` | Safe | Radio state, paired devices (connected or not); `include_nearby` scans 3–30 s for devices in pairing mode | WinRT `DeviceInformation` association endpoints (classic + LE) |
+| `bluetooth_connect` / `bluetooth_disconnect` | Normal | Connect or disconnect paired headphones and speakers; they stay paired | Audio driver request `KSPROPERTY_ONESHOT_RECONNECT` / `_DISCONNECT`, then wait up to 15 s for the audio endpoint |
 | `bluetooth_pair` | Normal | Pair a nearby device by name or id ("confirm only" / "just works" pairing) | `DeviceInformationCustomPairing.PairAsync` |
 | `bluetooth_unpair` | **Dangerous** | Remove a paired device | `DeviceInformationPairing.UnpairAsync` |
 | `radio_set` | Normal (Wi-Fi off: **Dangerous**) | Turn the Wi-Fi or Bluetooth radio on/off | WinRT `Windows.Devices.Radios` |
