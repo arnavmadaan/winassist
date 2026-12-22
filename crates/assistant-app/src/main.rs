@@ -13,6 +13,7 @@ mod secrets;
 #[cfg(windows)]
 mod tray;
 mod ui;
+mod voice;
 mod worker;
 
 use assistant_core::config::{Config, app_dir};
@@ -179,6 +180,7 @@ fn main() -> anyhow::Result<()> {
                     .clone()
                     .run(move |a| s.send(worker::UiEvent::AlarmFired(a))),
             );
+            let voice = voice::Voice::new(sink.clone(), cmd_tx.clone());
             handle.spawn(worker::run(
                 worker::Worker {
                     cfg: cfg.clone(),
@@ -201,6 +203,7 @@ fn main() -> anyhow::Result<()> {
                 quitting,
                 remote,
                 default_target,
+                voice,
             );
             if background {
                 app.hide_until =

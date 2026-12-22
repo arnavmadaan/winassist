@@ -5,7 +5,9 @@
 
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
-const b64 = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// In pieces: spreading a recording or a photo into one call overflows the stack.
+const bin = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return s; };
+const b64 = (u8) => btoa(bin(u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
 const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
@@ -44,7 +46,7 @@ const tools = new Map(), confirms = new Map();
 
 function toast(t, ms = 2500) { const e = $("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.add("hidden"), ms); }
 function status(s) { $("dot").className = "dot " + s; }
-function enable(on) { for (const id of ["input", "sendBtn", "newBtn", "screenBtn", "setBtn"]) $(id).disabled = !on; }
+function enable(on) { for (const id of ["input", "micBtn", "sendBtn", "newBtn", "screenBtn", "setBtn"]) $(id).disabled = !on; }
 function scroll() { const c = $("chat"); c.scrollTop = c.scrollHeight; }
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; if (text !== undefined) d.textContent = text; $("chat").appendChild(d); scroll(); return d; }
 
@@ -129,6 +131,7 @@ function onMsg(m) {
     case "chat_cleared": $("chat").textContent = ""; tools.clear(); confirms.clear(); break;
     case "frame": showFrame(m); break;
     case "screen_error": toast(m.text, 4000); break;
+    case "transcript": if (window.onTranscript) window.onTranscript(m); break;
     case "tool_result": case "config": case "config_error": if (window.onSettingsMsg) window.onSettingsMsg(m); break;
   }
 }

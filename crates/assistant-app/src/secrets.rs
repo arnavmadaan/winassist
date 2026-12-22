@@ -6,6 +6,7 @@
 //! `WINASSIST_<PROVIDER>_API_KEY` overrides the stored key (handy for dev).
 
 use assistant_core::llm::ProviderKind;
+use assistant_core::speech::SpeechService;
 
 fn env_name(kind: ProviderKind) -> String {
     format!("WINASSIST_{}_API_KEY", kind.id().to_uppercase())
@@ -30,6 +31,32 @@ pub fn set(kind: ProviderKind, key: &str) -> anyhow::Result<()> {
 
 pub fn delete(kind: ProviderKind) -> anyhow::Result<()> {
     imp::delete(&target(kind))
+}
+
+/// The key for a speech service. DeepSeek and OpenAI share the chat key.
+pub fn get_speech(s: SpeechService) -> Option<String> {
+    if let Some(kind) = s.chat_provider() {
+        return get(kind);
+    }
+    if let Ok(v) = std::env::var(format!(
+        "WINASSIST_SPEECH_{}_API_KEY",
+        s.id().to_uppercase()
+    )) && !v.trim().is_empty()
+    {
+        return Some(v);
+    }
+    imp::read(&speech_target(s))
+}
+
+pub fn set_speech(s: SpeechService, key: &str) -> anyhow::Result<()> {
+    match s.chat_provider() {
+        Some(kind) => set(kind, key),
+        None => imp::write(&speech_target(s), key.trim()),
+    }
+}
+
+fn speech_target(s: SpeechService) -> String {
+    format!("WinAssist/speech-{}", s.id())
 }
 
 /// Other secrets (e.g. the phone pairing key) under an explicit target name.

@@ -3,6 +3,7 @@
 use assistant_core::AgentEvent;
 use assistant_core::config::{ProviderProfile, RemoteSettings};
 use assistant_core::policy::{Policy, Risk};
+use assistant_core::speech::SpeechService;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,6 +48,12 @@ pub enum PhoneMsg {
         data: String,
         #[serde(default)]
         style: Option<String>,
+    },
+    /// Something said into the phone: a 16-bit PCM WAV (base64). Answered with
+    /// [`PcMsg::Transcript`]; the audio is not kept.
+    Voice {
+        req: u64,
+        data: String,
     },
     /// Ask for the WinAssist settings.
     GetConfig,
@@ -96,7 +103,26 @@ pub struct ConfigView {
     pub start_at_login: bool,
     /// Read-only on the phone: these can only be changed on the PC.
     pub remote: RemoteSettings,
+    pub voice: VoiceView,
     pub tools: Vec<ToolInfo>,
+}
+
+/// Voice settings a phone can see and change. Service addresses, models and
+/// keys stay on the PC.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VoiceView {
+    pub service: SpeechService,
+    pub auto_send: bool,
+    /// (id, label) of every service.
+    pub services: Vec<(SpeechService, String)>,
+    /// Which service is ready, or what is missing.
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VoiceUpdate {
+    pub service: SpeechService,
+    pub auto_send: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -123,6 +149,9 @@ pub struct ConfigUpdate {
     /// Start in the tray at sign-in (Windows). Absent = keep as is.
     #[serde(default)]
     pub start_at_login: Option<bool>,
+    /// Absent = keep as is.
+    #[serde(default)]
+    pub voice: Option<VoiceUpdate>,
     /// A new API key for `provider.kind` (write-only).
     #[serde(default)]
     pub api_key: Option<String>,
@@ -239,6 +268,14 @@ pub enum PcMsg {
         /// The tool's JSON output, or `{"error": "..."}`.
         output: Value,
     },
+    /// Answer to [`PhoneMsg::Voice`]: the words, or what went wrong.
+    Transcript {
+        req: u64,
+        ok: bool,
+        text: String,
+        /// Send it straight away (the "send as soon as I stop talking" setting).
+        send: bool,
+    },
     /// Current WinAssist settings (after a GetConfig or any change).
     Config {
         config: Box<ConfigView>,
@@ -301,6 +338,7 @@ impl PcMsg {
                 | Self::Pong
                 | Self::Hello { .. }
                 | Self::ToolResult { .. }
+                | Self::Transcript { .. }
                 | Self::Config { .. }
                 | Self::ConfigError { .. }
         )

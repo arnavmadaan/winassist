@@ -2,12 +2,14 @@
 
 use crate::overlay::Overlay;
 use crate::secrets;
+use crate::voice::{Target, Voice};
 use crate::worker::{Command, OverlayEvent, UiEvent};
 use assistant_core::agent::ConfirmRequest;
 use assistant_core::config::{Config, ProviderProfile, RemoteTransport};
 use assistant_core::llm::{ProviderKind, Reasoning};
 use assistant_core::policy::{ConfirmMode, Risk};
 use assistant_core::screen::PixelPolicy;
+use assistant_core::speech::SpeechService;
 use assistant_core::{AgentEvent, ToolRegistry};
 use assistant_remote::protocol::PcMsg;
 use assistant_remote::tunnel::TunnelState;
@@ -52,6 +54,7 @@ struct PairView {
 struct SettingsDraft {
     cfg: Config,
     key_input: String,
+    voice_key: String,
     new_root: String,
     status: String,
 }
@@ -82,6 +85,7 @@ pub struct App {
     settings: Option<SettingsDraft>,
     quitting: Arc<AtomicBool>,
     overlay: Overlay,
+    voice: Voice,
     /// Test hook (WINASSIST_SUMMON_AFTER=<seconds>): summon the overlay once.
     summon_at: Option<std::time::Instant>,
     /// Window to use when the hotkey can't tell (mock backend on Linux).
@@ -105,6 +109,7 @@ impl App {
         quitting: Arc<AtomicBool>,
         remote: Arc<crate::remote::Remote>,
         default_target: u64,
+        voice: Voice,
     ) -> Self {
         let mut style = (*cc.egui_ctx.global_style()).clone();
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
@@ -125,6 +130,7 @@ impl App {
                 cc.egui_ctx.clone(),
                 &cfg.overlay.hotkey,
                 &cfg.overlay.stop_hotkey,
+                &cfg.voice.hotkey,
             ) {
                 Ok(h) => {
                     let e = h.error.clone();
@@ -166,6 +172,7 @@ impl App {
             settings: None,
             quitting,
             overlay: Overlay::new(cfg_translate),
+            voice,
             summon_at,
             default_target,
             hotkey_error,
@@ -195,6 +202,7 @@ impl App {
         self.settings = Some(SettingsDraft {
             cfg: self.cfg.clone(),
             key_input: String::new(),
+            voice_key: String::new(),
             new_root: String::new(),
             status: String::new(),
         });
@@ -216,6 +224,14 @@ impl App {
                     }
                 }
                 UiEvent::Overlay(OverlayEvent::MovedToChat) => {}
+                UiEvent::Overlay(OverlayEvent::NeedsAgent { text }) => {
+                    self.overlay.run_as_agent(text, &self.cmd)
+                }
+                UiEvent::Voice(e) => {
+                    if let Some((target, text)) = self.voice.on_event(e) {
+                        self.spoken(target, text);
+                    }
+                }
                 UiEvent::Overlay(e) => self.overlay.on_event(e),
                 UiEvent::RemoteUser { text, device } => {
                     self.items.push(Item::PhoneUser(text, device));
@@ -318,6 +334,27 @@ impl App {
         {
             *status = st;
         }
+    }
+
+    /// Text from the microphone: send it, or leave it in the box to check.
+    fn spoken(&mut self, target: Target, text: String) {
+        let send = self.cfg.voice.auto_send;
+        if target == Target::Overlay {
+            return self.overlay.spoken(text, send, &self.cmd);
+        }
+        // Never send a half-typed message on the user's behalf.
+        let fresh = self.input.trim().is_empty();
+        if !fresh && !self.input.ends_with(char::is_whitespace) {
+            self.input.push(' ');
+        }
+        self.input.push_str(&text);
+        if send && fresh {
+            self.send();
+        }
+    }
+
+    fn voice_on(&self) -> bool {
+        self.cfg.voice.service != SpeechService::Off
     }
 
     fn send(&mut self) {
@@ -489,8 +526,16 @@ impl App {
     }
 
     fn composer(&mut self, ui: &mut egui::Ui) {
+        let mic = self.voice_on();
+        if mic {
+            self.voice.status(ui, Target::Chat);
+            if self.voice.active_for(Target::Chat) && ui.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                self.voice.cancel();
+            }
+        }
         ui.horizontal(|ui| {
-            let w = ui.available_width() - 80.0;
+            let w = ui.available_width() - if mic { 124.0 } else { 80.0 };
             let edit = ui.add_sized(
                 [w, 36.0],
                 TextEdit::multiline(&mut self.input)
@@ -509,6 +554,9 @@ impl App {
                 while self.input.ends_with('\n') {
                     self.input.pop();
                 }
+            }
+            if mic {
+                self.voice.button(ui, Target::Chat, egui::vec2(36.0, 36.0));
             }
             if self.busy {
                 if ui
@@ -667,6 +715,58 @@ impl App {
             }
 
             ui.separator();
+            ui.heading("Voice");
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Speech recognition").selected_text(d.cfg.voice.service.label()).show_ui(ui, |ui| {
+                    for s in SpeechService::ALL {
+                        if ui.selectable_value(&mut d.cfg.voice.service, s, s.label()).clicked() {
+                            // An address or model typed for another service doesn't carry over.
+                            d.cfg.voice.base_url.clear();
+                            d.cfg.voice.model.clear();
+                            d.voice_key.clear();
+                        }
+                    }
+                });
+            });
+            let service = d.cfg.voice.service;
+            if service != SpeechService::Off {
+                match d.cfg.voice.resolve(d.cfg.provider.kind, secrets::get_speech) {
+                    Ok(t) => ui.label(RichText::new(format!("Ready: recordings go to {}.", t.service.label())).weak()),
+                    Err(e) => ui.colored_label(Color32::from_rgb(217, 119, 6), e),
+                };
+                if service == SpeechService::Custom {
+                    ui.horizontal(|ui| {
+                        ui.label("Address");
+                        ui.add(TextEdit::singleline(&mut d.cfg.voice.base_url).hint_text("http://localhost:8000/v1").desired_width(240.0));
+                    });
+                }
+                if matches!(service, SpeechService::OpenAi | SpeechService::Groq | SpeechService::Custom) {
+                    ui.horizontal(|ui| {
+                        ui.label("Speech model");
+                        ui.add(TextEdit::singleline(&mut d.cfg.voice.model).hint_text(service.default_model()).desired_width(200.0));
+                    });
+                }
+                if service != SpeechService::Auto {
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut d.voice_key).password(true).hint_text(format!("{} key", service.label())).desired_width(240.0));
+                        if ui.button("Save speech key").clicked() && !d.voice_key.trim().is_empty() {
+                            d.status = match secrets::set_speech(service, &d.voice_key) {
+                                Ok(()) => "Key saved.".into(),
+                                Err(e) => format!("Could not save key: {e}"),
+                            };
+                            d.voice_key.clear();
+                        }
+                    });
+                }
+                ui.checkbox(&mut d.cfg.voice.auto_send, "Send as soon as I stop talking (off: let me check the text first)");
+                ui.horizontal(|ui| {
+                    ui.label("Talk hotkey");
+                    ui.add(TextEdit::singleline(&mut d.cfg.voice.hotkey).desired_width(140.0));
+                    ui.label(RichText::new("works in any app; empty = none").weak());
+                });
+            }
+
+            ui.separator();
             ui.heading("Safety");
             ui.radio_value(&mut d.cfg.policy.confirm, ConfirmMode::DangerousOnly, "Ask before risky actions (delete, overwrite, end process, run scripts, scheduled tasks)");
             ui.radio_value(&mut d.cfg.policy.confirm, ConfirmMode::AllChanges, "Ask before every change");
@@ -810,18 +910,24 @@ impl App {
             if self.cfg.overlay.hotkey != cfg.overlay.hotkey
                 || self.cfg.overlay.stop_hotkey != cfg.overlay.stop_hotkey
                 || self.cfg.overlay.enabled != cfg.overlay.enabled
+                || self.cfg.voice.hotkey != cfg.voice.hotkey
             {
                 if !cfg.overlay.enabled {
                     self.hotkeys = None;
                     self.hotkey_error = None;
                 } else if let Some(h) = self.hotkeys.as_mut() {
-                    h.set(&cfg.overlay.hotkey, &cfg.overlay.stop_hotkey);
+                    h.set(
+                        &cfg.overlay.hotkey,
+                        &cfg.overlay.stop_hotkey,
+                        &cfg.voice.hotkey,
+                    );
                     self.hotkey_error = h.error.clone();
                 } else {
                     match crate::hotkey::Hotkeys::new(
                         ctx.clone(),
                         &cfg.overlay.hotkey,
                         &cfg.overlay.stop_hotkey,
+                        &cfg.voice.hotkey,
                     ) {
                         Ok(h) => {
                             self.hotkey_error = h.error.clone();
@@ -928,7 +1034,32 @@ impl App {
                             self.cfg.overlay.auto_attach_window,
                         );
                     }
+                    crate::hotkey::Hit::Voice { hwnd, at } => {
+                        if self.cfg.voice.service == SpeechService::Off {
+                            continue;
+                        }
+                        let own = assistant_screen::win::foreground::is_own(
+                            assistant_screen::win::foreground::hwnd(hwnd),
+                        );
+                        if self.voice.is_active() {
+                            // Second press: done talking.
+                            self.voice.finish();
+                        } else if self.overlay.wants_paint() {
+                            self.voice.start(Target::Overlay);
+                        } else if own {
+                            self.voice.start(Target::Chat);
+                        } else {
+                            self.overlay.summon(
+                                hwnd,
+                                at,
+                                &self.cmd,
+                                self.cfg.overlay.auto_attach_window,
+                            );
+                            self.voice.start(Target::Overlay);
+                        }
+                    }
                     crate::hotkey::Hit::Stop => {
+                        self.voice.cancel();
                         let _ = self.cmd.send(Command::OverlayStop);
                         let _ = self.cmd.send(Command::Stop);
                     }
@@ -977,6 +1108,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
         }
         self.overlay.logic(ctx);
+        if self.voice.active_for(Target::Overlay) && !self.overlay.wants_paint() {
+            self.voice.cancel();
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -993,7 +1127,8 @@ impl eframe::App for App {
         self.pair_window(&ctx);
         self.alarm_dialog(&ctx);
         self.confirm_dialog(&ctx);
-        if self.overlay.show(&ctx, &self.cmd) {
+        let voice = (self.cfg.voice.service != SpeechService::Off).then_some(&mut self.voice);
+        if self.overlay.show(&ctx, &self.cmd, voice) {
             // "Open in chat": carry the overlay conversation over.
             self.items.clear();
             for (user, t) in self.overlay.transcript() {

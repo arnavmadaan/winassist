@@ -1,5 +1,20 @@
 # Progress log
 
+## 2026-12-22 · Voice input
+
+**Built**
+- Speak instead of typing in the chat window, the on-screen assistant and the
+  phone page, plus a talk hotkey (Ctrl+Alt+V) that works in any app. DeepSeek
+  (same key as chat), OpenAI, Groq or a custom server. ADR-042..044, see
+  [features/voice.md](features/voice.md).
+- A prompt over selected text that is really a command now runs as an agent
+  task instead of being answered as a question about the text.
+
+**Fixed**
+- The phone page could not send messages above roughly 100 KB: base64 encoding
+  spread the whole array into one call. This also affected real photos sent as
+  wallpaper.
+
 ## 2026-12-17 · Week 4: streaming, single instance, start at login, installer (PR #4)
 
 **Built**
