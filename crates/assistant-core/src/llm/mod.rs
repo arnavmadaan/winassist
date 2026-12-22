@@ -4,10 +4,12 @@ mod anthropic;
 pub mod images;
 pub mod mock;
 mod openai_compat;
+mod openai_responses;
 pub mod sse;
 
 pub use anthropic::AnthropicProvider;
 pub use openai_compat::OpenAiCompatProvider;
+pub use openai_responses::OpenAiResponsesProvider;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -173,13 +175,13 @@ pub struct ChatResponse {
 pub enum LlmError {
     #[error("no API key configured for {0}")]
     MissingKey(String),
-    #[error("HTTP error talking to {provider}: {source}")]
+    #[error("{}", http_message(provider, source))]
     Http {
         provider: String,
         #[source]
         source: reqwest::Error,
     },
-    #[error("{provider} returned {status}: {body}")]
+    #[error("{}", api_message(provider, *status, body))]
     Api {
         provider: String,
         status: u16,
@@ -187,9 +189,135 @@ pub enum LlmError {
     },
     #[error("could not understand {provider} response: {detail}")]
     BadResponse { provider: String, detail: String },
+    /// The reply stopped before it was complete (connection dropped, server
+    /// error mid-stream, or the output limit was hit during a tool call).
+    /// Nothing from it is run.
+    #[error("{provider} stopped before finishing: {detail}")]
+    Interrupted { provider: String, detail: String },
     #[error("the model declined the request: {0}")]
     Refused(String),
 }
+
+fn http_message(provider: &str, e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        return format!("{provider} did not answer in time. Try again in a moment.");
+    }
+    if e.is_connect() {
+        return format!(
+            "Could not reach {provider}. Check your internet connection and the Base URL in Settings."
+        );
+    }
+    // reqwest hides the interesting part in the source chain.
+    let mut detail = e.to_string();
+    let mut cur = std::error::Error::source(e);
+    while let Some(s) = cur {
+        detail = s.to_string();
+        cur = s.source();
+    }
+    format!("Lost the connection to {provider}: {detail}")
+}
+
+/// Error text for people: what went wrong, what to do, then the provider's words.
+fn api_message(provider: &str, status: u16, body: &str) -> String {
+    let said = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("error"))
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .unwrap_or_else(|| body.trim().to_string());
+    let hint = match status {
+        401 => "The API key was not accepted. Check it in Settings.",
+        402 => "Your account with this provider is out of credit.",
+        403 => "This API key is not allowed to do that.",
+        404 => "Not found. Check the model name and Base URL in Settings.",
+        429 if body.contains("insufficient_quota") => {
+            "Your account with this provider is out of credit."
+        }
+        429 => "Too many requests right now. Wait a moment and try again.",
+        500..=599 => "The provider is having problems. Try again in a moment.",
+        _ => "The request was refused.",
+    };
+    if said.is_empty() || said == "{}" {
+        return format!("{hint} ({provider} {status})");
+    }
+    format!("{hint} ({provider} {status}: {said})")
+}
+
+/// Waits between attempts when a provider is briefly unavailable.
+const RETRY_WAITS_MS: [u64; 2] = [800, 3000];
+/// Longest `Retry-After` WinAssist waits for; beyond that the user is told.
+const MAX_RETRY_AFTER_SECS: u64 = 20;
+
+/// Send a request, retrying brief outages (connection failures, 429, 5xx).
+/// Nothing has been shown or run at this point, so a retry is always safe.
+/// Returns only successful responses.
+pub(crate) async fn send(
+    provider: &str,
+    req: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, LlmError> {
+    let mut attempt = 0;
+    loop {
+        let this = req.try_clone().expect("JSON bodies can be cloned");
+        let backoff = RETRY_WAITS_MS.get(attempt).copied();
+        attempt += 1;
+        let wait = match this.send().await {
+            Ok(r) if r.status().is_success() => return Ok(r),
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let after = r
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok());
+                let body = r.text().await.unwrap_or_default();
+                let brief = matches!(status, 408 | 429 | 500..=599)
+                    && !body.contains("insufficient_quota")
+                    && after.is_none_or(|s| s <= MAX_RETRY_AFTER_SECS);
+                match backoff.filter(|_| brief) {
+                    Some(ms) => after.map_or(ms, |s| (s * 1000).max(ms)),
+                    None => {
+                        return Err(LlmError::Api {
+                            provider: provider.into(),
+                            status,
+                            body: openai_compat::truncate(&body, 2000),
+                        });
+                    }
+                }
+            }
+            Err(e) => match backoff.filter(|_| e.is_connect()) {
+                Some(ms) => ms,
+                None => {
+                    return Err(LlmError::Http {
+                        provider: provider.into(),
+                        source: e,
+                    });
+                }
+            },
+        };
+        tracing::info!(provider, attempt, wait, "retrying model request");
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+    }
+}
+
+/// Tool arguments must be a JSON object. Anything else is kept under
+/// `__invalid_json` so the tool layer can tell the model what was wrong.
+pub(crate) fn parse_arguments(raw: &str) -> Value {
+    if raw.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v @ Value::Object(_)) => v,
+        Ok(Value::Null) => serde_json::json!({}),
+        _ => serde_json::json!({"__invalid_json": raw}),
+    }
+}
+
+/// Appended to a text reply that hit the output limit.
+pub(crate) const CUT_OFF_NOTE: &str = "\n\n(This reply was cut off because it got too long.)";
 
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
@@ -215,44 +343,46 @@ pub trait LlmProvider: Send + Sync {
     }
 }
 
-/// Read an SSE response, feeding each event to `feed`. If the server ignored
-/// `stream: true` and sent plain JSON, returns that JSON instead.
+/// Read an SSE response, feeding each event to `feed`, which returns whether
+/// the stream is over. If the server ignored `stream: true` and sent plain
+/// JSON, returns that JSON instead.
 pub(crate) async fn read_stream(
     provider: &str,
     mut resp: reqwest::Response,
     mut feed: impl FnMut(Option<&str>, &str) -> Result<bool, String>,
-) -> Result<Option<serde_json::Value>, LlmError> {
+) -> Result<Option<Value>, LlmError> {
     let http = |e| LlmError::Http {
         provider: provider.into(),
         source: e,
     };
-    let bad = |d: String| LlmError::BadResponse {
+    let stopped = |detail: String| LlmError::Interrupted {
         provider: provider.into(),
-        detail: d,
+        detail,
     };
-    let is_sse = resp
+    let is_json = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("text/event-stream"));
-    if !is_sse {
+        .is_some_and(|v| v.contains("application/json"));
+    if is_json {
         let text = resp.text().await.map_err(http)?;
         return serde_json::from_str(&text)
             .map(Some)
-            .map_err(|e| bad(e.to_string()));
+            .map_err(|e| LlmError::BadResponse {
+                provider: provider.into(),
+                detail: e.to_string(),
+            });
     }
     let mut parser = sse::SseParser::default();
-    let mut done = false;
     while let Some(chunk) = resp.chunk().await.map_err(http)? {
         for (event, data) in parser.push(&chunk) {
-            done |= feed(event.as_deref(), &data).map_err(&bad)?;
-        }
-        if done {
-            break;
+            if feed(event.as_deref(), &data).map_err(&stopped)? {
+                return Ok(None);
+            }
         }
     }
-    if !done && let Some((event, data)) = parser.finish() {
-        feed(event.as_deref(), &data).map_err(&bad)?;
+    if let Some((event, data)) = parser.finish() {
+        feed(event.as_deref(), &data).map_err(&stopped)?;
     }
     Ok(None)
 }
@@ -297,7 +427,7 @@ impl ProviderKind {
             Self::Custom => "http://localhost:11434/v1",
         }
     }
-    /// Default model. Verified against provider docs on 2026-12-15; see
+    /// Default model. Verified against provider docs on 2026-12-22; see
     /// docs/research/llm-providers.md.
     pub fn default_model(self) -> &'static str {
         match self {
@@ -310,8 +440,8 @@ impl ProviderKind {
     /// Whether this provider accepts images inside tool results. When it
     /// doesn't, images are hoisted into a user message after the tool results
     /// (see [`images::hoist_tool_images`]). DeepSeek: per its vision guide,
-    /// images are allowed in user and tool messages. OpenAI Chat Completions
-    /// and unknown endpoints: assume not.
+    /// images are allowed in user and tool messages. OpenAI and unknown
+    /// endpoints: always send them in a user message, which works everywhere.
     pub fn tool_images(self) -> bool {
         matches!(self, Self::DeepSeek | Self::Anthropic)
     }
@@ -323,7 +453,12 @@ impl ProviderKind {
         match self {
             Self::DeepSeek => &["deepseek-flash", "deepseek-v4-pro"],
             Self::OpenAi => &["gpt-6-luna", "gpt-6.3-astra"],
-            Self::Anthropic => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+            Self::Anthropic => &[
+                "claude-opus-5-5",
+                "claude-opus-5-6",
+                "claude-sonnet-5-6",
+                "claude-haiku-5-5",
+            ],
             Self::Custom => &[],
         }
     }
@@ -359,7 +494,10 @@ pub fn build_provider(s: ProviderSettings) -> Result<Box<dyn LlmProvider>, LlmEr
         return Err(LlmError::MissingKey(s.kind.label().to_string()));
     }
     let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        // Time without any data, not for the whole reply: long answers and
+        // deep thinking stream for minutes.
+        .read_timeout(std::time::Duration::from_secs(180))
         .build()
         .map_err(|e| LlmError::Http {
             provider: s.kind.id().into(),
@@ -367,6 +505,9 @@ pub fn build_provider(s: ProviderSettings) -> Result<Box<dyn LlmProvider>, LlmEr
         })?;
     Ok(match s.kind {
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(http, s)),
-        _ => Box::new(OpenAiCompatProvider::new(http, s)),
+        ProviderKind::OpenAi => Box::new(OpenAiResponsesProvider::new(http, s)),
+        ProviderKind::DeepSeek | ProviderKind::Custom => {
+            Box::new(OpenAiCompatProvider::new(http, s))
+        }
     })
 }

@@ -86,6 +86,17 @@ Check "settings page" "settings_open" '{"page":"display"}' "ok" $null
 Shot "03-settings-app"
 Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
 
+# "Task Manager" is a Start menu name, not a program name (taskmgr).
+Check "open a Start menu app by name" "app_open" '{"target":"Task Manager"}' "ok" { param($r) Start-Sleep -Seconds 3; $n = @(Get-Process Taskmgr -ErrorAction SilentlyContinue).Count; if ($n -ge 1) { $true } else { "Taskmgr not running" } }
+Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
+# Must come back with an error and not hang on a Windows error dialog.
+Check "unknown app is a clean error" "app_open" '{"target":"no such app 123"}' "either" { param($r) "should have failed" }
+$when = (Get-Date).AddDays(1).ToString("yyyy-MM-dd HH:mm")
+Check "schedule a task" "schedule_create" ("{""name"":""smoke-test"",""program"":""notepad.exe"",""trigger"":{""type"":""once"",""at"":""$when""}}") "ok" $null
+Check "scheduled task is listed" "schedule_list" '{}' "ok" { param($r) if (($r | ConvertTo-Json -Depth 8) -match "smoke-test") { $true } else { "not listed" } }
+Check "past one-off task rejected" "schedule_create" '{"name":"smoke-old","program":"notepad.exe","trigger":{"type":"once","at":"2020-01-01 09:00"}}' "reject" $null
+Check "delete scheduled task" "schedule_delete" '{"name":"smoke-test"}' "ok" $null
+
 $results | Format-Table -AutoSize | Out-String -Width 220 | Write-Host
 $results | ConvertTo-Json | Set-Content (Join-Path $Out "results.json")
 $md = "| check | tool | expect | pass | note |`n|---|---|---|---|---|`n"

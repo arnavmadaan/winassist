@@ -241,6 +241,24 @@ pub fn parse_time(s: &str, now: NaiveDateTime) -> Result<NaiveDateTime, ToolErro
     )))
 }
 
+/// First time a new alarm rings: moves past times of repeating alarms forward,
+/// and "weekdays" alarms off the weekend.
+fn first_time(t: NaiveDateTime, repeat: Repeat, now: NaiveDateTime) -> NaiveDateTime {
+    let weekend = matches!(t.weekday(), Weekday::Sat | Weekday::Sun);
+    if t > now && !(repeat == Repeat::Weekdays && weekend) {
+        return t;
+    }
+    let a = Alarm {
+        id: String::new(),
+        label: String::new(),
+        kind: AlarmKind::Alarm,
+        repeat,
+        next: t,
+        missed: false,
+    };
+    a.following(now).unwrap_or(t)
+}
+
 pub fn register(r: &mut ToolRegistry, store: Arc<AlarmStore>) {
     r.register(AlarmSet(store.clone()))
         .register(AlarmList(store.clone()))
@@ -268,7 +286,7 @@ impl TypedTool for AlarmSet {
         "Set an alarm or reminder at a local time, optionally repeating.";
     fn assess(&self, a: &SetArgs, _: &ToolContext) -> Result<Assessment, ToolError> {
         let now = Local::now().naive_local();
-        let t = parse_time(&a.time, now)?;
+        let t = first_time(parse_time(&a.time, now)?, a.repeat.unwrap_or_default(), now);
         if t <= now && a.repeat.unwrap_or_default() == Repeat::Once {
             return Err(ToolError::InvalidArgs(format!(
                 "{t} is in the past (now is {})",
@@ -281,26 +299,25 @@ impl TypedTool for AlarmSet {
             summary: format!(
                 "Set {kind:?} '{}' for {}",
                 a.label,
-                t.format("%a %d %b %H:%M")
+                match a.repeat.unwrap_or_default() {
+                    Repeat::Once => t.format("%a %d %b %H:%M").to_string(),
+                    r => format!("{} ({r:?})", t.format("%a %d %b %H:%M")),
+                }
             ),
         })
     }
     async fn run(&self, a: SetArgs, _: &ToolContext) -> Result<Value, ToolError> {
         let now = Local::now().naive_local();
-        let mut next = parse_time(&a.time, now)?;
         let repeat = a.repeat.unwrap_or_default();
-        let draft = Alarm {
+        let next = first_time(parse_time(&a.time, now)?, repeat, now);
+        let saved = self.0.add(Alarm {
             id: String::new(),
             label: a.label,
             kind: a.kind.unwrap_or(AlarmKind::Alarm),
             repeat,
             next,
             missed: false,
-        };
-        if next <= now {
-            next = draft.following(now).unwrap_or(next);
-        }
-        let saved = self.0.add(Alarm { next, ..draft });
+        });
         Ok(
             json!({"id": saved.id, "fires_at": saved.next.format("%Y-%m-%d %H:%M:%S").to_string(), "repeat": saved.repeat, "kind": saved.kind}),
         )
@@ -415,6 +432,16 @@ mod tests {
             .following(at(18, 8, 0)),
             None
         );
+    }
+
+    #[test]
+    fn weekday_alarms_skip_the_weekend_from_the_start() {
+        // Set on Friday evening for 07:00: Saturday is skipped.
+        let (now, sat) = (at(18, 20, 0), at(19, 7, 0));
+        assert_eq!(first_time(sat, Repeat::Weekdays, now), at(21, 7, 0));
+        assert_eq!(first_time(sat, Repeat::Daily, now), sat);
+        assert_eq!(first_time(at(18, 7, 0), Repeat::Daily, now), sat);
+        assert_eq!(first_time(at(18, 7, 0), Repeat::Once, now), at(18, 7, 0));
     }
 
     #[test]

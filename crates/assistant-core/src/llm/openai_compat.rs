@@ -1,8 +1,12 @@
-//! OpenAI-compatible Chat Completions client. Used for DeepSeek (default),
-//! OpenAI, and any custom endpoint that speaks the same wire format.
+//! OpenAI-compatible Chat Completions client. Used for DeepSeek (default) and
+//! any custom endpoint that speaks the same wire format. OpenAI itself uses
+//! the Responses API (see `openai_responses`).
 
 use super::*;
 use serde_json::{Map, json};
+
+/// DeepSeek's default output limit is 8K tokens, too small to write a long file.
+const DEEPSEEK_MAX_TOKENS: u32 = 32_000;
 
 pub struct OpenAiCompatProvider {
     http: reqwest::Client,
@@ -23,10 +27,20 @@ impl OpenAiCompatProvider {
 pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[ToolSpec]) -> Value {
     let provider = s.kind.id();
     let messages = images::prepare(messages, s.supports_images, s.kind.tool_images());
-    let msgs: Vec<Value> = messages
+    let mut msgs: Vec<Value> = messages
         .iter()
         .map(|m| encode_message(provider, m))
         .collect();
+    if s.kind == ProviderKind::DeepSeek && s.reasoning != Reasoning::Off {
+        // With thinking on, DeepSeek wants `reasoning_content` on every past
+        // assistant turn, including ones made with thinking off or by another
+        // provider earlier in the chat.
+        for m in msgs.iter_mut().filter(|m| m["role"] == "assistant") {
+            if m.get("reasoning_content").is_none() {
+                m["reasoning_content"] = json!("");
+            }
+        }
+    }
     let mut body = Map::new();
     body.insert("model".into(), json!(s.model));
     body.insert("messages".into(), Value::Array(msgs));
@@ -37,6 +51,9 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
             .collect();
         body.insert("tools".into(), Value::Array(t));
         body.insert("tool_choice".into(), json!("auto"));
+    }
+    if s.kind == ProviderKind::DeepSeek {
+        body.insert("max_tokens".into(), json!(DEEPSEEK_MAX_TOKENS));
     }
     match (s.kind, s.reasoning) {
         // DeepSeek: thinking is ON by default, so turn it off explicitly for speed.
@@ -49,12 +66,6 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
                 "reasoning_effort".into(),
                 json!(if r == Reasoning::Low { "low" } else { "high" }),
             );
-        }
-        (ProviderKind::OpenAi, Reasoning::Low) => {
-            body.insert("reasoning_effort".into(), json!("low"));
-        }
-        (ProviderKind::OpenAi, Reasoning::High) => {
-            body.insert("reasoning_effort".into(), json!("high"));
         }
         _ => {}
     }
@@ -75,7 +86,7 @@ fn encode_message(provider: &str, m: &Message) -> Value {
             o.insert("role".into(), json!("assistant"));
             o.insert(
                 "content".into(),
-                if m.content.is_empty() {
+                if m.content.is_empty() && !m.tool_calls.is_empty() {
                     Value::Null
                 } else {
                     json!(m.content)
@@ -123,31 +134,63 @@ pub(crate) fn parse_response(provider: &str, v: &Value) -> Result<ChatResponse, 
     let msg = v
         .pointer("/choices/0/message")
         .ok_or_else(|| bad("missing choices[0].message"))?;
-    let content = msg
+    let mut content = msg
         .get("content")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let has_calls = msg
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty());
+    match v
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+    {
+        // A cut-off tool call must never run with half its arguments.
+        Some("length") if has_calls || content.trim().is_empty() => {
+            return Err(LlmError::Interrupted {
+                provider: provider.into(),
+                detail: "the reply got too long. Ask for it in smaller parts.".into(),
+            });
+        }
+        Some("length") => content.push_str(CUT_OFF_NOTE),
+        Some("content_filter") => {
+            return Err(LlmError::Refused(
+                "the provider's content filter blocked it".into(),
+            ));
+        }
+        Some(r @ ("insufficient_system_resource" | "aborted")) => {
+            return Err(LlmError::Interrupted {
+                provider: provider.into(),
+                detail: r.replace('_', " "),
+            });
+        }
+        _ => {}
+    }
     let mut tool_calls = vec![];
     if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
         for c in calls {
+            // Some local servers leave the id out.
             let id = c
                 .get("id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| bad("tool call without id"))?;
+                .filter(|i| !i.is_empty())
+                .map(String::from)
+                .unwrap_or_else(new_call_id);
             let name = c
                 .pointer("/function/name")
                 .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
                 .ok_or_else(|| bad("tool call without name"))?;
-            let raw = c
-                .pointer("/function/arguments")
-                .and_then(Value::as_str)
-                .unwrap_or("{}");
-            // Keep malformed JSON as a string so the agent can report the error to the model.
-            let arguments = serde_json::from_str(if raw.trim().is_empty() { "{}" } else { raw })
-                .unwrap_or_else(|_| json!({"__invalid_json": raw}));
+            let arguments = match c.pointer("/function/arguments") {
+                Some(Value::String(raw)) => parse_arguments(raw),
+                // Some servers send an object instead of a JSON string.
+                Some(o @ Value::Object(_)) => o.clone(),
+                _ => json!({}),
+            };
             tool_calls.push(ToolCall {
-                id: id.into(),
+                id,
                 name: name.into(),
                 arguments,
             });
@@ -199,33 +242,7 @@ impl LlmProvider for OpenAiCompatProvider {
         messages: &[Message],
         tools: &[ToolSpec],
     ) -> Result<ChatResponse, LlmError> {
-        let provider = self.id().to_string();
-        let body = build_body(&self.s, messages, tools);
-        let mut req = self.http.post(self.endpoint()).json(&body);
-        if !self.s.api_key.is_empty() {
-            req = req.bearer_auth(&self.s.api_key);
-        }
-        let resp = req.send().await.map_err(|e| LlmError::Http {
-            provider: provider.clone(),
-            source: e,
-        })?;
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| LlmError::Http {
-            provider: provider.clone(),
-            source: e,
-        })?;
-        if !status.is_success() {
-            return Err(LlmError::Api {
-                provider,
-                status: status.as_u16(),
-                body: truncate(&text, 2000),
-            });
-        }
-        let v: Value = serde_json::from_str(&text).map_err(|e| LlmError::BadResponse {
-            provider: provider.clone(),
-            detail: e.to_string(),
-        })?;
-        parse_response(&provider, &v)
+        self.chat_stream(messages, tools, &|_| {}).await
     }
 
     async fn chat_stream(
@@ -237,26 +254,14 @@ impl LlmProvider for OpenAiCompatProvider {
         let provider = self.id().to_string();
         let mut body = build_body(&self.s, messages, tools);
         body["stream"] = json!(true);
-        if matches!(self.s.kind, ProviderKind::DeepSeek | ProviderKind::OpenAi) {
+        if self.s.kind == ProviderKind::DeepSeek {
             body["stream_options"] = json!({"include_usage": true});
         }
         let mut req = self.http.post(self.endpoint()).json(&body);
         if !self.s.api_key.is_empty() {
             req = req.bearer_auth(&self.s.api_key);
         }
-        let resp = req.send().await.map_err(|e| LlmError::Http {
-            provider: provider.clone(),
-            source: e,
-        })?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(LlmError::Api {
-                provider,
-                status: status.as_u16(),
-                body: truncate(&text, 2000),
-            });
-        }
+        let resp = super::send(&provider, req).await?;
         let mut asm = super::sse::OpenAiAssembler::default();
         let plain = super::read_stream(&provider, resp, |_, data| {
             if let Some(t) = asm.feed(data)? {
@@ -265,9 +270,25 @@ impl LlmProvider for OpenAiCompatProvider {
             Ok(asm.done)
         })
         .await?;
-        let v = plain.unwrap_or_else(|| asm.finish());
+        let v = match plain {
+            Some(v) => v,
+            None if asm.complete() => asm.finish(),
+            None => {
+                return Err(LlmError::Interrupted {
+                    provider,
+                    detail: "the connection closed early".into(),
+                });
+            }
+        };
         parse_response(&provider, &v)
     }
+}
+
+fn new_call_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let t = chrono::Utc::now().timestamp_millis();
+    format!("call_{t}_{}", N.fetch_add(1, Ordering::Relaxed))
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {
@@ -345,7 +366,7 @@ mod tests {
             provider: "deepseek".into(),
             data: json!({"reasoning_content": "r"}),
         });
-        let b = build_body(&settings(ProviderKind::OpenAi, Reasoning::Off), &[a], &[]);
+        let b = build_body(&settings(ProviderKind::Custom, Reasoning::Off), &[a], &[]);
         assert!(b["messages"][0].get("reasoning_content").is_none());
     }
 
@@ -369,6 +390,68 @@ mod tests {
         let v = json!({"choices": [{"message": {"tool_calls": [{"id": "c", "function": {"name": "n", "arguments": "{oops"}}]}}]});
         let r = parse_response("deepseek", &v).unwrap();
         assert_eq!(r.message.tool_calls[0].arguments["__invalid_json"], "{oops");
+    }
+
+    fn finished(reason: &str, msg: Value) -> Result<ChatResponse, LlmError> {
+        parse_response(
+            "deepseek",
+            &json!({"choices": [{"message": msg, "finish_reason": reason}]}),
+        )
+    }
+
+    #[test]
+    fn cut_off_replies_are_not_treated_as_finished() {
+        let call = json!({"content": "", "tool_calls": [{"id": "c", "function": {"name": "files_write", "arguments": "{\"path\": \"a.txt\", \"content\": \"half"}}]});
+        assert!(matches!(
+            finished("length", call),
+            Err(LlmError::Interrupted { .. })
+        ));
+        let text = finished("length", json!({"content": "Once upon"})).unwrap();
+        assert!(text.message.content.starts_with("Once upon"));
+        assert!(text.message.content.contains("cut off"));
+        assert!(matches!(
+            finished("insufficient_system_resource", json!({"content": "a"})),
+            Err(LlmError::Interrupted { .. })
+        ));
+        assert!(matches!(
+            finished("content_filter", json!({"content": ""})),
+            Err(LlmError::Refused(_))
+        ));
+        assert!(finished("stop", json!({"content": "ok"})).is_ok());
+    }
+
+    #[test]
+    fn lenient_with_local_servers() {
+        // No id, object arguments, `null` arguments.
+        let r = finished(
+            "tool_calls",
+            json!({"tool_calls": [
+                {"function": {"name": "a", "arguments": {"x": 1}}},
+                {"id": "", "function": {"name": "b", "arguments": "null"}}
+            ]}),
+        )
+        .unwrap();
+        let c = &r.message.tool_calls;
+        assert_eq!(c[0].arguments, json!({"x": 1}));
+        assert_eq!(c[1].arguments, json!({}));
+        assert!(!c[0].id.is_empty() && c[0].id != c[1].id);
+    }
+
+    #[test]
+    fn deepseek_thinking_turned_on_mid_chat() {
+        let msgs = [Message::user("hi"), Message::assistant("hello")];
+        let on = build_body(
+            &settings(ProviderKind::DeepSeek, Reasoning::High),
+            &msgs,
+            &[],
+        );
+        assert_eq!(on["messages"][1]["reasoning_content"], "");
+        let off = build_body(
+            &settings(ProviderKind::DeepSeek, Reasoning::Off),
+            &msgs,
+            &[],
+        );
+        assert!(off["messages"][1].get("reasoning_content").is_none());
     }
 
     fn img() -> ImagePart {
@@ -420,9 +503,9 @@ mod tests {
     }
 
     #[test]
-    fn openai_hoists_tool_images_into_user_message() {
+    fn custom_servers_get_tool_images_in_a_user_message() {
         let b = build_body(
-            &settings(ProviderKind::OpenAi, Reasoning::Off),
+            &settings(ProviderKind::Custom, Reasoning::Off),
             &tool_turn(),
             &[],
         );
