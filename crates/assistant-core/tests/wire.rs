@@ -181,6 +181,50 @@ async fn unreachable_server_is_an_error() {
     println!("unreachable: {e}");
 }
 
+/// A model name typed as the address used to crash the request task, and the
+/// chat then showed "Working" forever.
+#[test]
+fn an_address_that_is_not_one_is_explained() {
+    for bad in [
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "api.deepinfra.com/v1",
+        "file:///etc/x",
+        " ",
+    ] {
+        for kind in ProviderKind::ALL {
+            let r = build_provider(ProviderSettings {
+                kind,
+                base_url: bad.into(),
+                model: "m".into(),
+                api_key: "k".into(),
+                reasoning: Reasoning::Off,
+                supports_images: false,
+            });
+            let Err(e) = r else {
+                panic!("{bad:?} was accepted")
+            };
+            assert!(e.to_string().contains("ddress"), "{e}");
+        }
+    }
+}
+
+/// A key with a line break can't go in a header: an error, not a crash.
+#[tokio::test]
+async fn a_request_that_cannot_be_built_is_an_error() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let p = build_provider(ProviderSettings {
+        kind: ProviderKind::Custom,
+        base_url: "http://127.0.0.1:1".into(),
+        model: "m".into(),
+        api_key: "two\nlines".into(),
+        reasoning: Reasoning::Off,
+        supports_images: false,
+    })
+    .unwrap();
+    assert!(p.chat(&[Message::user("hi")], &[]).await.is_err());
+}
+
 #[tokio::test]
 async fn openai_uses_the_responses_api() {
     let (url, seen) = serve(vec![sse(&[

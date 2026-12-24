@@ -175,6 +175,8 @@ pub struct ChatResponse {
 pub enum LlmError {
     #[error("no API key configured for {0}")]
     MissingKey(String),
+    #[error("{0}")]
+    BadAddress(String),
     #[error("{}", http_message(provider, source))]
     Http {
         provider: String,
@@ -198,13 +200,26 @@ pub enum LlmError {
     Refused(String),
 }
 
+/// Whether `address` can be the start of a request. The error is for people.
+pub fn check_address(address: &str) -> Result<(), String> {
+    let address = address.trim();
+    match reqwest::Url::parse(address) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.has_host() => Ok(()),
+        _ if address.is_empty() => Err("Enter the service's address in Settings.".into()),
+        _ => Err(format!(
+            "\"{address}\" is not a web address. In Settings, set Address to the one your service \
+             gives, starting with https:// (or http:// for a server on this PC)."
+        )),
+    }
+}
+
 fn http_message(provider: &str, e: &reqwest::Error) -> String {
     if e.is_timeout() {
         return format!("{provider} did not answer in time. Try again in a moment.");
     }
     if e.is_connect() {
         return format!(
-            "Could not reach {provider}. Check your internet connection and the Base URL in Settings."
+            "Could not reach {provider}. Check your internet connection and the Address in Settings."
         );
     }
     // reqwest hides the interesting part in the source chain.
@@ -233,7 +248,7 @@ fn api_message(provider: &str, status: u16, body: &str) -> String {
         401 => "The API key was not accepted. Check it in Settings.",
         402 => "Your account with this provider is out of credit.",
         403 => "This API key is not allowed to do that.",
-        404 => "Not found. Check the model name and Base URL in Settings.",
+        404 => "Not found. Check the model name and Address in Settings.",
         429 if body.contains("insufficient_quota") => {
             "Your account with this provider is out of credit."
         }
@@ -261,7 +276,14 @@ pub(crate) async fn send(
 ) -> Result<reqwest::Response, LlmError> {
     let mut attempt = 0;
     loop {
-        let this = req.try_clone().expect("JSON bodies can be cloned");
+        // A request that could not be built (a bad header, say) can't be cloned;
+        // sending it returns the reason.
+        let Some(this) = req.try_clone() else {
+            return req.send().await.map_err(|source| LlmError::Http {
+                provider: provider.into(),
+                source,
+            });
+        };
         let backoff = RETRY_WAITS_MS.get(attempt).copied();
         attempt += 1;
         let wait = match this.send().await {
@@ -489,7 +511,9 @@ pub struct ProviderSettings {
     pub supports_images: bool,
 }
 
-pub fn build_provider(s: ProviderSettings) -> Result<Box<dyn LlmProvider>, LlmError> {
+pub fn build_provider(mut s: ProviderSettings) -> Result<Box<dyn LlmProvider>, LlmError> {
+    s.base_url = s.base_url.trim().to_string();
+    check_address(&s.base_url).map_err(LlmError::BadAddress)?;
     if s.api_key.trim().is_empty() && s.kind != ProviderKind::Custom {
         return Err(LlmError::MissingKey(s.kind.label().to_string()));
     }
