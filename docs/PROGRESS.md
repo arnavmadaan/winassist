@@ -16,6 +16,16 @@ touch, settings, voice), in windows from 380 to 1280 px wide.
 
 **Not verified:** a real phone, Windows 10, high-contrast mode.
 
+## 2026-12-24 · Paste works (0.2.0-beta.3)
+
+- Nothing copied in another program could be pasted into WinAssist, and text
+  copied in WinAssist (such as the phone address) reached no other program.
+  eframe's `clipboard` feature was off, because the app switches off eframe's
+  default features. `links` was off too, so web links did not open. Both are on.
+- Every text box has a right-click menu with **Paste** (`theme::paste_menu`).
+- `tools/ui-smoke/paste.ps1` checks it on Windows from a first start: Ctrl+V and
+  right-click into the key box, Ctrl+V and Ctrl+C in the chat box.
+
 ## 2026-12-24 · Minimal redesign
 
 **Done**

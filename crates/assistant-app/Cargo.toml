@@ -25,7 +25,9 @@ chrono.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 rustls.workspace = true
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit", "x11", "wayland"] }
+arboard = { version = "3.7", default-features = false }
+# Without "clipboard" and "links", paste, copy and web links silently do nothing.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit", "x11", "wayland", "clipboard", "links"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [build-dependencies]

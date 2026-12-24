@@ -514,6 +514,7 @@ impl eframe::App for App {
             crate::theme::dress_windows(dark);
             self.dressed = Some(dark);
         }
+        crate::theme::paste_menu(&ctx);
         let bare = || egui::Frame::NONE;
         crate::theme::page(ui);
         if matches!(self.updates.state(), crate::updater::State::Ready(..)) {
