@@ -18,6 +18,9 @@ $signing = [bool]($env:WINASSIST_SIGN_THUMBPRINT -or $env:WINASSIST_SIGN_COMMAND
 
 $built = (Get-Item $Exe).VersionInfo.ProductVersion
 if ($built -ne $Version) { throw "winassist.exe is version $built, not $Version" }
+# A DLL from the Visual C++ Redistributable is missing on many PCs (see .cargo/config.toml).
+$text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Exe))
+if ($text -match "(?i)(vcruntime|msvcp)140\w*\.dll") { throw "winassist.exe needs $($Matches[0]), which many PCs don't have" }
 & "$PSScriptRoot\sign.ps1" $Exe
 
 $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source

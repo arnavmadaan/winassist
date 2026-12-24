@@ -1,0 +1,4 @@
+# Put the Visual C++ runtime inside the exe. Otherwise WinAssist doesn't start
+# on a PC that has never had the "Visual C++ Redistributable" installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
