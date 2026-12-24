@@ -291,6 +291,25 @@ impl UiaState {
         Ok(out)
     }
 
+    /// The control at a screen point. Icons and labels inside a button answer
+    /// for the button.
+    pub fn element_at(&self, x: i32, y: i32) -> Option<UiNode> {
+        let p = uiautomation::types::Point::new(x, y);
+        let mut e = self
+            .auto
+            .element_from_point_build_cache(p, &self.cache)
+            .ok()?;
+        let walker = self.auto.get_control_view_walker().ok()?;
+        for _ in 0..5 {
+            let n = self.node(&e);
+            if n.kind.is_interactive() {
+                return Some(n);
+            }
+            e = walker.get_parent_build_cache(&e, &self.cache).ok()?;
+        }
+        None
+    }
+
     fn element(&self, r: &NodeRef) -> ScreenResult<(UIElement, UiNode)> {
         let entry = self.refs.lock().unwrap().resolve(r)?.clone();
         let e = r
@@ -618,6 +637,7 @@ impl UiaState {
             (b.get_left() + b.get_right()) / 2,
             (b.get_top() + b.get_bottom()) / 2,
         );
+        let _aside = super::foreground::StepAside::start();
         input::click(x, y, MouseButton::Left, false)?;
         Ok("mouse_click_center".into())
     }
@@ -738,6 +758,7 @@ impl UiaState {
             } else {
                 1
             };
+        let _aside = super::foreground::StepAside::start();
         input::wheel(x, y, notches)?;
         Ok("wheel".into())
     }

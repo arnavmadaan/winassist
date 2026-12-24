@@ -16,7 +16,7 @@ pub struct ProviderProfile {
     #[serde(default)]
     pub reasoning: Reasoning,
     /// Override whether the model accepts images (screenshots). `None` uses the
-    /// provider default (DeepSeek, OpenAI, Claude: yes; custom: no).
+    /// provider default (yes; if the model refuses one, the agent goes on without).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_images: Option<bool>,
 }
@@ -42,7 +42,7 @@ impl ProviderProfile {
 #[serde(default)]
 pub struct OverlayConfig {
     pub enabled: bool,
-    /// Global hotkey, e.g. "Ctrl+Alt+Space".
+    /// Global hotkey, e.g. "Ctrl+Alt+W".
     pub hotkey: String,
     /// Global hotkey that stops a running overlay task.
     pub stop_hotkey: String,
@@ -71,7 +71,7 @@ impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            hotkey: "Ctrl+Alt+Space".into(),
+            hotkey: "Ctrl+Alt+W".into(),
             stop_hotkey: "Ctrl+Alt+Escape".into(),
             auto_attach_selection: true,
             auto_attach_window: false,
@@ -85,8 +85,8 @@ impl Default for OverlayConfig {
                 "Dashlane.exe".into(),
                 "LastPass.exe".into(),
             ],
-            pixel_actions: PixelPolicy::AskEach,
-            screen_tools_in_chat: false,
+            pixel_actions: PixelPolicy::AskOnce,
+            screen_tools_in_chat: true,
             think_harder: false,
             translate_to: "English".into(),
         }
@@ -144,6 +144,9 @@ pub enum Appearance {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// Which defaults the file was saved with, see [`Config::upgrade`].
+    #[serde(default)]
+    pub version: u32,
     pub provider: ProviderProfile,
     #[serde(default)]
     pub policy: Policy,
@@ -232,9 +235,13 @@ fn default_roots() -> Vec<PathBuf> {
     dirs::home_dir().into_iter().collect()
 }
 
+/// Raise this when a default changes and existing files should follow it.
+const CONFIG_VERSION: u32 = 1;
+
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: CONFIG_VERSION,
             provider: ProviderProfile::defaults(ProviderKind::DeepSeek),
             policy: Policy::default(),
             allowed_roots: default_roots(),
@@ -270,13 +277,32 @@ impl Config {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
+        let read = serde_json::from_str(&text).map(Self::upgrade);
+        read.unwrap_or_else(|e| {
             // The next save would overwrite it, so keep a copy to recover from.
             let kept = path.with_extension("json.broken");
             tracing::warn!("settings file is damaged ({e}); using defaults, copy in {kept:?}");
             let _ = std::fs::copy(path, kept);
             Self::default()
         })
+    }
+
+    /// Every setting is written to the file, so a file from an older version
+    /// also holds the defaults nobody chose. Replace those that changed.
+    fn upgrade(mut self) -> Self {
+        if self.version < 1 {
+            let (o, new) = (&mut self.overlay, OverlayConfig::default());
+            // Claude's desktop app takes this one.
+            if o.hotkey == "Ctrl+Alt+Space" {
+                o.hotkey = new.hotkey;
+            }
+            o.screen_tools_in_chat = new.screen_tools_in_chat;
+            if o.pixel_actions == PixelPolicy::AskEach {
+                o.pixel_actions = new.pixel_actions;
+            }
+        }
+        self.version = self.version.max(CONFIG_VERSION);
+        self
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -301,9 +327,30 @@ mod tests {
         assert!(!c.remote.enabled);
         assert_eq!(c.remote.port, 18765);
         assert!(c.updates.automatic);
-        assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
+        assert_eq!(c.overlay.hotkey, "Ctrl+Alt+W");
         assert_eq!(c.voice, VoiceConfig::default());
         assert!(c.provider.supports_images());
+    }
+
+    #[test]
+    fn old_defaults_follow_new_ones_once() {
+        let old = |hotkey: &str, version: &str| -> Config {
+            let text = format!(
+                r#"{{{version}"provider":{{"kind":"custom","base_url":"u","model":"m"}},
+                "overlay":{{"hotkey":"{hotkey}","screen_tools_in_chat":false,"pixel_actions":"ask_each"}}}}"#
+            );
+            serde_json::from_str::<Config>(&text).unwrap().upgrade()
+        };
+        let c = old("Ctrl+Alt+Space", "");
+        assert_eq!(c.overlay.hotkey, "Ctrl+Alt+W");
+        assert!(c.overlay.screen_tools_in_chat);
+        assert_eq!(c.overlay.pixel_actions, PixelPolicy::AskOnce);
+        // A shortcut someone picked stays, and so does anything saved since.
+        assert_eq!(old("Ctrl+Alt+K", "").overlay.hotkey, "Ctrl+Alt+K");
+        let c = old("Ctrl+Alt+Space", r#""version":1,"#);
+        assert_eq!(c.overlay.hotkey, "Ctrl+Alt+Space");
+        assert!(!c.overlay.screen_tools_in_chat);
+        assert_eq!(c.overlay.pixel_actions, PixelPolicy::AskEach);
     }
 
     #[test]

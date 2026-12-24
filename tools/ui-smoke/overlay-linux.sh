@@ -30,6 +30,6 @@ xdotool mousemove 100 471 click 1; sleep 0.3                         # Let it us
 xdotool mousemove 526 34 click 1; sleep 4; shot 04-agent             # Send
 xdotool mousemove 215 34 click 1; sleep 0.3
 xdotool type --window "$OW" --delay 30 "clear the inbox"
-xdotool mousemove 526 34 click 1; sleep 4; shot 05-approval
+xdotool key --window "$OW" Return; sleep 4; shot 05-approval         # Enter sends too
 xdotool key --window "$OW" Escape; sleep 2; shot 06-denied
 grep -E "sky\." "$TMPH/.config/WinAssist/winassist.log" || true

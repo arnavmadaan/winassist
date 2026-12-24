@@ -262,6 +262,17 @@ impl ScreenBackend for MockBackend {
             window_rect: Rect::new(self.window.rect.x, self.window.rect.y, w as i32, h as i32),
         })
     }
+    async fn element_at(&self, hwnd: u64, x: i32, y: i32) -> ScreenResult<Option<UiNode>> {
+        self.check(hwnd)?;
+        let tree = self.tree.lock().unwrap();
+        let mut hit = None;
+        tree.walk(&mut |n, _| {
+            if n.kind.is_interactive() && n.rect.contains(x, y) {
+                hit = Some(n.shallow());
+            }
+        });
+        Ok(hit)
+    }
     async fn input(&self, hwnd: u64, ev: InputEvent) -> ScreenResult<()> {
         self.check(hwnd)?;
         self.log.lock().unwrap().push(format!("input {ev:?}"));

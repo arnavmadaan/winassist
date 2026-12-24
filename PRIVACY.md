@@ -12,7 +12,8 @@ It connects to other systems only for these things:
   you ask about, and, when it works in
   other apps, selected text, an outline of
   the window, or a screenshot. WinAssist asks before it takes the first
-  screenshot of a session. The provider's own privacy policy applies:
+  screenshot of a session. Allowing it to use the mouse and keyboard in an app
+  also allows screenshots of that app for the rest of the task. The provider's own privacy policy applies:
   DeepSeek <https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>,
   OpenAI <https://openai.com/policies/>, Anthropic <https://www.anthropic.com/legal/privacy>.
 * **A speech service**, only when you speak instead of typing. WinAssist listens

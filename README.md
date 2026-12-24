@@ -29,7 +29,7 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | Voice | **Ctrl+Alt+V** in any app, or the microphone button in the chat and on the phone: speak, pause, done. Uses your DeepSeek, OpenAI or Groq key. See [docs/features/voice.md](docs/features/voice.md) |
 | System | OS, uptime, memory, standard folders |
-| On-screen assistant ("Sky") | **Ctrl+Alt+Space** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type and toggle through UI Automation (screenshot + pixel fallback), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |
+| On-screen assistant ("Sky") | **Ctrl+Alt+W** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type, drag and draw through UI Automation and the real mouse (from the main chat too), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |
 
 ![On-screen assistant over Notepad on Windows](docs/screenshots/sky/windows-overlay.png)
 

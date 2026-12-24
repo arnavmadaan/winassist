@@ -50,9 +50,8 @@ of the picture and in the desktop window. The first answer counts.
 
 * Windows doesn't let apps touch the lock screen, UAC prompts or windows that
   run as administrator. If the PC is locked you can't unlock it from the phone.
-* Raw mouse clicks by the assistant (when an app exposes no controls) ask every
-  time by default. *Settings → Pop-up → More options → Raw mouse and
-  keyboard → Once per task* on the PC makes long tasks in such apps practical.
+* The assistant asks before it uses the mouse and keyboard, once per app and
+  task. *Settings → Safety → Using other apps* on the PC changes that.
 * `window_wait` picks an already open window if one matches.
 * Reading the selection may press Ctrl+C in the app and restore the clipboard,
   like the overlay; the same setting turns it off.

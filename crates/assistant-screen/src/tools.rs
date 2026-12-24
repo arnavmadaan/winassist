@@ -5,8 +5,9 @@
 //!   `screen_read_text`, `screen_screenshot`, `window_list`.
 //! * Act via UI Automation: `ui_click`, `ui_set_text`, `ui_toggle`,
 //!   `ui_select`, `ui_scroll`, `ui_keys`, `window_focus`, `replace_selection`.
-//! * Pixel fallback: `input_click_at`, `input_type`, `input_keys`,
-//!   `input_scroll` (approved per action by default).
+//! * Mouse and keyboard: `input_click_at`, `input_drag`, `input_move`,
+//!   `input_scroll`, `input_type`, `input_keys` (approved once per app and
+//!   task by default).
 
 use crate::marks::{ShotOpts, encode};
 use crate::outline::{self, OutlineOpts, clean};
@@ -21,9 +22,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-/// Names of every screen tool (the app offers them only in overlay sessions
-/// unless "Screen control in chat" is on).
+/// Names of every screen tool (offered in overlay sessions, and in chats
+/// that may use apps).
 pub const SCREEN_TOOLS: &[&str] = &[
     "screen_context",
     "screen_snapshot",
@@ -41,6 +43,8 @@ pub const SCREEN_TOOLS: &[&str] = &[
     "ui_keys",
     "replace_selection",
     "input_click_at",
+    "input_drag",
+    "input_move",
     "input_type",
     "input_keys",
     "input_scroll",
@@ -67,6 +71,8 @@ pub fn register(r: &mut ToolRegistry) {
         .register(UiKeys)
         .register(ReplaceSelection)
         .register(InputClickAt)
+        .register(InputDrag)
+        .register(InputMove)
         .register(InputType)
         .register(InputKeys)
         .register(InputScroll);
@@ -77,7 +83,7 @@ pub fn register(r: &mut ToolRegistry) {
 fn backend(ctx: &ToolContext) -> Result<&Arc<dyn ScreenBackend>, ToolError> {
     ctx.screen.as_ref().ok_or_else(|| {
         ToolError::Unsupported(
-            "screen tools work in the WinAssist overlay (press the hotkey over an app), or from a paired phone that may control this PC".into(),
+            "using apps is turned off; the user can turn it on in Settings > Safety".into(),
         )
     })
 }
@@ -233,7 +239,14 @@ impl TypedTool for ScreenContext {
         };
         // Prefer the selection captured at summon time (the user may have
         // clicked into the overlay since).
-        let sel = session(ctx).and_then(|s| s.selection()).or(b.selection);
+        let sel = match session(ctx) {
+            // A chat has no summon: what is selected now is what counts.
+            Some(s) if s.follow_foreground => {
+                s.set_selection(b.selection.clone());
+                b.selection
+            }
+            s => s.and_then(|s| s.selection()).or(b.selection),
+        };
         Ok(json!({
             "app": w.process_name,
             "title": clean(&w.title, 200),
@@ -378,13 +391,18 @@ pub struct ScreenScreenshot;
 impl TypedTool for ScreenScreenshot {
     type Args = ScreenshotArgs;
     const NAME: &'static str = "screen_screenshot";
-    const DESCRIPTION: &'static str = "Take a screenshot of the target window and look at it. Use only when the outline lacks what you need (images, canvas apps, layout). With marks, box N corresponds to ref eN. Pixel coordinates for input_click_at refer to this image.";
+    const DESCRIPTION: &'static str = "Take a screenshot of the target window and look at it. Use only when the outline lacks what you need (images, canvas apps, layout). With marks, box N corresponds to ref eN. Pixel coordinates for input_* tools refer to this image.";
     fn assess(&self, _: &ScreenshotArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
         backend(ctx)?;
         let s = session(ctx);
         if s.is_some_and(|s| s.screenshots_disabled) {
             return Err(ToolError::Denied(
                 "screenshots are turned off in Settings".into(),
+            ));
+        }
+        if s.is_some_and(|s| s.no_images.load(Ordering::SeqCst)) {
+            return Err(ToolError::Unsupported(
+                "this model can't look at pictures; use screen_snapshot, and give input_* tools a ref or units \"percent\"".into(),
             ));
         }
         let allowed = s.is_none_or(|s| s.screenshot_allowed());
@@ -437,7 +455,7 @@ impl TypedTool for ScreenScreenshot {
             "width": width,
             "height": height,
             "marks": legend,
-            "note": "Box label N = ref eN (from a fresh snapshot). input_click_at takes pixel coordinates in this image.",
+            "note": "Box label N = ref eN (from a fresh snapshot). input_* tools take pixel coordinates in this image.",
             "__image": img,
         }))
     }
@@ -516,7 +534,7 @@ impl TypedTool for WindowFocus {
 pub struct WindowWaitArgs {
     /// Part of the app's process name or window title, e.g. "notepad" or "Invoice".
     pub text: String,
-    /// Seconds to wait (default 10, max 30).
+    /// Seconds to wait (default 20, max 30).
     pub timeout_secs: Option<u64>,
 }
 
@@ -539,7 +557,7 @@ impl TypedTool for WindowWait {
     async fn run(&self, a: WindowWaitArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
         let b = backend(ctx)?;
         let want = a.text.trim().to_lowercase();
-        let secs = a.timeout_secs.unwrap_or(10).clamp(1, 30);
+        let secs = a.timeout_secs.unwrap_or(20).clamp(1, 30);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
         loop {
             check_stop(ctx)?;
@@ -829,89 +847,238 @@ impl TypedTool for ReplaceSelection {
     }
 }
 
-// ------------------------------------------------------------------ pixel fallback
+// ------------------------------------------------------------------ mouse and keyboard
 
 fn assess_pixel(ctx: &ToolContext, summary: String) -> Result<Assessment, ToolError> {
     backend(ctx)?;
     let s = session(ctx);
     let policy = s.map(|s| s.pixel_policy).unwrap_or_default();
-    let w = s.and_then(|s| s.target()).unwrap_or_default();
+    // An approval names the app, so the app has to be known by now.
+    let w = known_target(ctx)?;
     if let Verdict::Refuse(why) = classify(&ActionKind::Pixel, None, None, &w) {
         return Err(ToolError::Denied(why));
     }
-    let risk = match policy {
+    let app = target_label(ctx);
+    let plain = format!("{summary} in {app}");
+    let (risk, summary) = match policy {
         PixelPolicy::Off => {
             return Err(ToolError::Denied(
-                "raw mouse/keyboard actions are turned off in Settings; use ui_* tools".into(),
+                "using the mouse and keyboard is turned off in Settings > Safety; use ui_* tools"
+                    .into(),
             ));
         }
-        PixelPolicy::AskEach => Risk::Dangerous,
-        PixelPolicy::AskOnce if s.is_some_and(|s| s.pixel_approved()) => Risk::Normal,
-        PixelPolicy::AskOnce => Risk::Dangerous,
+        PixelPolicy::AskEach => (Risk::Dangerous, plain),
+        PixelPolicy::AskOnce if s.is_some_and(|s| s.pixel_approved(&w.process_name)) => {
+            (Risk::Normal, plain)
+        }
+        PixelPolicy::AskOnce => (
+            Risk::Dangerous,
+            format!("Use the mouse and keyboard in {app} for this task. First: {summary}"),
+        ),
     };
-    Ok(Assessment {
-        risk,
-        summary: format!("{summary} in {} (raw input)", target_label(ctx)),
-    })
+    Ok(Assessment { risk, summary })
+}
+
+/// A key press that needs approval of its own (Alt+F4, Enter in a chat app)
+/// asks even when the task may use the keyboard.
+fn assess_key(ctx: &ToolContext, combo: &str, summary: String) -> Result<Assessment, ToolError> {
+    let w = known_target(ctx)?;
+    let mut x = assess_pixel(ctx, summary)?;
+    match classify(&ActionKind::Keys { combo }, None, None, &w) {
+        Verdict::Refuse(why) => Err(ToolError::Denied(why)),
+        Verdict::Allow { risk, reason } => {
+            if risk == Risk::Dangerous {
+                x.risk = risk;
+                x.summary = format!("{} ({reason})", x.summary);
+            }
+            Ok(x)
+        }
+    }
+}
+
+/// With "once per task" the person hasn't seen this very click, so one that
+/// would press "Send" or "Delete" is sent back to `ui_click`, which asks.
+async fn check_press(
+    ctx: &ToolContext,
+    w: &TargetWindow,
+    from: (i32, i32),
+    to: (i32, i32),
+) -> Result<(), ToolError> {
+    if session(ctx).is_some_and(|s| s.pixel_policy == PixelPolicy::AskEach) {
+        return Ok(());
+    }
+    let hit = match backend(ctx)?.element_at(w.hwnd, from.0, from.1).await {
+        Ok(Some(n)) => n,
+        Ok(None) => return Ok(()),
+        // Games and custom-drawn apps may not answer; the task was approved.
+        Err(ScreenError::Timeout(_)) => return Ok(()),
+        Err(e) => return Err(err(e)),
+    };
+    // Letting go outside a button doesn't press it, and a page or a text box
+    // does nothing by itself, whatever its title says.
+    if !hit.rect.contains(to.0, to.1)
+        || matches!(hit.kind, ControlKind::Document | ControlKind::Edit)
+    {
+        return Ok(());
+    }
+    match classify(&ActionKind::Click, Some(&hit), None, w) {
+        Verdict::Allow { risk, .. } if risk < Risk::Dangerous => Ok(()),
+        Verdict::Allow { reason, .. } => Err(ToolError::Denied(format!(
+            "{reason}, so the user has to approve it: find it with screen_find and use ui_click"
+        ))),
+        Verdict::Refuse(why) => Err(ToolError::Denied(why)),
+    }
 }
 
 /// Send one raw input event, then take a fresh screenshot so the model sees the result.
-async fn pixel(ctx: &ToolContext, ev: InputEvent) -> Result<Value, ToolError> {
+async fn pixel(ctx: &ToolContext, w: TargetWindow, ev: InputEvent) -> Result<Value, ToolError> {
     check_stop(ctx)?;
-    let w = target(ctx).await?;
     let b = backend(ctx)?;
     b.input(w.hwnd, ev).await.map_err(err)?;
-    if let Some(s) = session(ctx) {
-        s.approve_pixels();
-        s.allow_screenshots();
-    }
     tokio::time::sleep(std::time::Duration::from_millis(350)).await;
     let mut out = json!({"ok": true});
-    if let Ok(cap) = b.capture(w.hwnd).await
+    let s = session(ctx);
+    let may_look = s.is_none_or(|s| !s.screenshots_disabled && !s.no_images.load(Ordering::SeqCst));
+    if may_look
+        && let Ok(cap) = b.capture(w.hwnd).await
         && let Ok(shot) = encode(&cap, &[], ShotOpts::default())
     {
         out["screenshot"] = json!({"width": shot.width, "height": shot.height, "note": "fresh screenshot after the action"});
         out["__image"] = image_json(&shot, "auto");
-        if let Some(s) = session(ctx) {
+        if let Some(s) = s {
             s.set_last_screenshot(shot);
         }
+    } else {
+        out["note"] = json!("no picture of the result; read the window again to check it");
     }
     Ok(out)
 }
 
-/// Map screenshot pixels to screen coordinates and check they're inside the target.
-fn map_point(ctx: &ToolContext, x: i32, y: i32) -> Result<(i32, i32), ToolError> {
-    let shot = session(ctx)
-        .and_then(|s| s.last_screenshot())
-        .ok_or_else(|| {
-            ToolError::InvalidArgs("take a screen_screenshot first; coordinates refer to it".into())
-        })?;
-    if x < 0 || y < 0 || x as u32 >= shot.width || y as u32 >= shot.height {
-        return Err(ToolError::InvalidArgs(format!(
-            "({x}, {y}) is outside the {}×{} screenshot",
-            shot.width, shot.height
-        )));
+/// The approval for raw input in this app was given (the tool is running).
+fn approved(ctx: &ToolContext, w: &TargetWindow) {
+    if let Some(s) = session(ctx) {
+        s.approve_pixels(&w.process_name);
+        s.allow_screenshots();
     }
-    let (sx, sy) = shot.to_screen(x, y);
-    if let Some(t) = session(ctx).and_then(|s| s.target())
-        && !t.rect.is_empty()
-        && !t.rect.contains(sx, sy)
-    {
-        return Err(ToolError::Denied(
-            "that point is outside the target window".into(),
-        ));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Units {
+    /// Pixels of the latest screenshot.
+    #[default]
+    Pixels,
+    /// Percent (0-100) of the window's width and height. Needs no screenshot.
+    Percent,
+}
+
+/// What x and y are measured in.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+pub struct Space {
+    /// "pixels" of the latest screenshot (default) or "percent" (0-100) of the window. Percent needs no screenshot.
+    pub units: Option<Units>,
+    /// An element ref from the latest snapshot. Then x and y are percent (0-100) inside that element, e.g. a drawing canvas.
+    #[serde(rename = "ref")]
+    pub node: Option<String>,
+}
+
+impl Space {
+    fn percent_of(&self, ctx: &ToolContext, w: &TargetWindow) -> Result<Option<Rect>, ToolError> {
+        if let Some(r) = &self.node {
+            let n = backend(ctx)?.cached_node(&NodeRef(r.clone())).ok_or_else(|| {
+                ToolError::InvalidArgs(format!(
+                    "{r} is not in the latest snapshot. Call screen_snapshot or screen_find and use a fresh ref."
+                ))
+            })?;
+            if n.rect.is_empty() {
+                return Err(ToolError::InvalidArgs(format!("{r} has no area on screen")));
+            }
+            return Ok(Some(n.rect));
+        }
+        Ok((self.units == Some(Units::Percent)).then_some(w.rect))
     }
-    Ok((sx, sy))
+
+    /// Screen coordinates of a point, checked to be inside window `w`.
+    fn point(
+        &self,
+        ctx: &ToolContext,
+        w: &TargetWindow,
+        x: f64,
+        y: f64,
+    ) -> Result<(i32, i32), ToolError> {
+        let (sx, sy) = if let Some(r) = self.percent_of(ctx, w)? {
+            if !(0.0..=100.0).contains(&x) || !(0.0..=100.0).contains(&y) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "({x}, {y}): percent must be between 0 and 100"
+                )));
+            }
+            let at = |lo: i32, len: i32, p: f64| lo + ((len - 1) as f64 * p / 100.0).round() as i32;
+            (at(r.x, r.w, x), at(r.y, r.h, y))
+        } else {
+            let shot = session(ctx)
+                .and_then(|s| s.last_screenshot())
+                .ok_or_else(|| {
+                    ToolError::InvalidArgs(
+                        "take a screen_screenshot first (coordinates refer to it), or use units \"percent\" or a ref".into(),
+                    )
+                })?;
+            if x < 0.0 || y < 0.0 || x >= shot.width as f64 || y >= shot.height as f64 {
+                return Err(ToolError::InvalidArgs(format!(
+                    "({x}, {y}) is outside the {}×{} screenshot",
+                    shot.width, shot.height
+                )));
+            }
+            shot.to_screen(x as i32, y as i32)
+        };
+        if !w.rect.is_empty() && !w.rect.contains(sx, sy) {
+            return Err(ToolError::Denied(
+                "that point is outside the target window".into(),
+            ));
+        }
+        Ok((sx, sy))
+    }
+
+    fn label(&self, x: f64, y: f64) -> String {
+        match (&self.node, self.units) {
+            (Some(r), _) => format!("({x}%, {y}%) of {r}"),
+            (None, Some(Units::Percent)) => format!("({x}%, {y}%) of the window"),
+            _ => format!("({x}, {y}) of the screenshot"),
+        }
+    }
+}
+
+/// The target as assessment knows it (no live call).
+fn known_target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
+    session(ctx).and_then(|s| s.target()).ok_or_else(|| {
+        ToolError::InvalidArgs(
+            "no window chosen yet; call screen_snapshot, screen_screenshot or window_wait first"
+                .into(),
+        )
+    })
+}
+
+/// The target with its position right now.
+async fn live_target(ctx: &ToolContext) -> Result<TargetWindow, ToolError> {
+    let w = target(ctx).await?;
+    let w = backend(ctx)?.window(w.hwnd).await.map_err(err)?;
+    check_window(ctx, w)
+}
+
+fn held(hold: &Option<Vec<HoldKey>>) -> String {
+    hold.iter().flatten().map(|k| format!("{k:?}+")).collect()
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ClickAtArgs {
-    /// X in pixels of the latest screenshot.
-    pub x: i32,
-    /// Y in pixels of the latest screenshot.
-    pub y: i32,
+    pub x: f64,
+    pub y: f64,
+    #[serde(flatten)]
+    pub space: Space,
+    /// left (default), right or middle.
     pub button: Option<MouseButton>,
     pub double: Option<bool>,
+    /// Keys held during the click, e.g. ["ctrl"].
+    pub hold: Option<Vec<HoldKey>>,
 }
 
 pub struct InputClickAt;
@@ -919,35 +1086,121 @@ pub struct InputClickAt;
 impl TypedTool for InputClickAt {
     type Args = ClickAtArgs;
     const NAME: &'static str = "input_click_at";
-    const DESCRIPTION: &'static str = "LAST RESORT: click with the real mouse at a point of the latest screenshot (pixel coordinates in that image). Only for things ui_click can't reach (canvas, custom-drawn UI). Each use asks the user.";
+    const DESCRIPTION: &'static str = "Click with the real mouse at a point: left, right, middle or double. For canvases, games, right-click menus and anything ui_click can't reach.";
     fn assess(&self, a: &ClickAtArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
-        map_point(ctx, a.x, a.y)?;
+        a.space.point(ctx, &known_target(ctx)?, a.x, a.y)?;
+        let verb = match (a.double == Some(true), a.button.unwrap_or_default()) {
+            (true, _) => "Double-click",
+            (_, MouseButton::Left) => "Click",
+            (_, MouseButton::Right) => "Right-click",
+            (_, MouseButton::Middle) => "Middle-click",
+        };
+        let at = a.space.label(a.x, a.y);
+        assess_pixel(ctx, format!("{}{verb} at {at}", held(&a.hold)))
+    }
+    async fn run(&self, a: ClickAtArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let w = live_target(ctx).await?;
+        let (x, y) = a.space.point(ctx, &w, a.x, a.y)?;
+        approved(ctx, &w);
+        check_press(ctx, &w, (x, y), (x, y)).await?;
+        let ev = InputEvent::Click {
+            x,
+            y,
+            button: a.button.unwrap_or_default(),
+            double: a.double.unwrap_or(false),
+            hold: a.hold.unwrap_or_default(),
+        };
+        pixel(ctx, w, ev).await
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+pub struct Pt {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DragArgs {
+    /// Two points for a straight drag (from, to), or more to follow a path, e.g. a hand-drawn shape. At most 300.
+    pub points: Vec<Pt>,
+    #[serde(flatten)]
+    pub space: Space,
+    /// left (default), right or middle.
+    pub button: Option<MouseButton>,
+    /// Keys held during the drag, e.g. ["shift"] for a perfect square.
+    pub hold: Option<Vec<HoldKey>>,
+}
+
+pub struct InputDrag;
+#[async_trait]
+impl TypedTool for InputDrag {
+    type Args = DragArgs;
+    const NAME: &'static str = "input_drag";
+    const DESCRIPTION: &'static str = "Press the mouse button at the first point, move through the others and release at the last. Use it to draw, drag and drop, select an area, move sliders or resize. To draw a rectangle in Paint: choose the Rectangle shape, then drag from one corner to the opposite one on the canvas.";
+    fn assess(&self, a: &DragArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
+        let (Some(from), Some(to)) = (a.points.first(), a.points.last()) else {
+            return Err(ToolError::InvalidArgs("points is empty".into()));
+        };
+        if !(2..=300).contains(&a.points.len()) {
+            return Err(ToolError::InvalidArgs("give 2 to 300 points".into()));
+        }
+        let w = known_target(ctx)?;
+        for p in &a.points {
+            a.space.point(ctx, &w, p.x, p.y)?;
+        }
         assess_pixel(
             ctx,
             format!(
-                "{} at ({}, {}) of the screenshot",
-                if a.double == Some(true) {
-                    "Double-click"
-                } else {
-                    "Click"
-                },
-                a.x,
-                a.y
+                "{}Drag from {} to {}",
+                held(&a.hold),
+                a.space.label(from.x, from.y),
+                a.space.label(to.x, to.y)
             ),
         )
     }
-    async fn run(&self, a: ClickAtArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let (x, y) = map_point(ctx, a.x, a.y)?;
-        pixel(
-            ctx,
-            InputEvent::Click {
-                x,
-                y,
-                button: a.button.unwrap_or_default(),
-                double: a.double.unwrap_or(false),
-            },
-        )
-        .await
+    async fn run(&self, a: DragArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let w = live_target(ctx).await?;
+        let points = a
+            .points
+            .iter()
+            .map(|p| a.space.point(ctx, &w, p.x, p.y))
+            .collect::<Result<Vec<_>, _>>()?;
+        approved(ctx, &w);
+        check_press(ctx, &w, points[0], points[points.len() - 1]).await?;
+        let ev = InputEvent::Drag {
+            points,
+            button: a.button.unwrap_or_default(),
+            hold: a.hold.unwrap_or_default(),
+        };
+        pixel(ctx, w, ev).await
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveArgs {
+    pub x: f64,
+    pub y: f64,
+    #[serde(flatten)]
+    pub space: Space,
+}
+
+pub struct InputMove;
+#[async_trait]
+impl TypedTool for InputMove {
+    type Args = MoveArgs;
+    const NAME: &'static str = "input_move";
+    const DESCRIPTION: &'static str = "Move the mouse pointer to a point without pressing, e.g. to open a hover menu or a tooltip.";
+    fn assess(&self, a: &MoveArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
+        a.space.point(ctx, &known_target(ctx)?, a.x, a.y)?;
+        let at = a.space.label(a.x, a.y);
+        assess_pixel(ctx, format!("Move the pointer to {at}"))
+    }
+    async fn run(&self, a: MoveArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let w = live_target(ctx).await?;
+        let (x, y) = a.space.point(ctx, &w, a.x, a.y)?;
+        approved(ctx, &w);
+        pixel(ctx, w, InputEvent::Move { x, y }).await
     }
 }
 
@@ -961,17 +1214,48 @@ pub struct InputType;
 impl TypedTool for InputType {
     type Args = TypeArgs;
     const NAME: &'static str = "input_type";
-    const DESCRIPTION: &'static str = "LAST RESORT: type text with the real keyboard into whatever has focus in the target window. Prefer ui_set_text. Asks the user.";
+    const DESCRIPTION: &'static str = "Type text with the real keyboard into whatever has focus in the target window. Prefer ui_set_text for a field that has a ref.";
     fn assess(&self, a: &TypeArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
         if a.text.chars().count() > 5000 {
             return Err(ToolError::InvalidArgs(
                 "text too long (max 5000 chars)".into(),
             ));
         }
-        assess_pixel(ctx, format!("Type \"{}\"", clean(&a.text, 200)))
+        let summary = format!("Type \"{}\"", clean(&a.text, 200));
+        if a.text.contains('\n') {
+            return assess_key(ctx, "Enter", summary);
+        }
+        assess_pixel(ctx, summary)
     }
     async fn run(&self, a: TypeArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        pixel(ctx, InputEvent::Type { text: a.text }).await
+        let w = live_target(ctx).await?;
+        approved(ctx, &w);
+        let b = backend(ctx)?;
+        let opts = CaptureOpts {
+            clipboard_fallback: false,
+            selection: false,
+            ..Default::default()
+        };
+        // The focus may be anywhere: never a password box, and card numbers
+        // and the like only through ui_set_text, which asks.
+        if let Ok(ContextBundle {
+            focused: Some(f), ..
+        }) = b.capture_context(w.hwnd, opts).await
+        {
+            match classify(&ActionKind::SetText { text: "" }, Some(&f), None, &w) {
+                Verdict::Refuse(why) => return Err(ToolError::Denied(why)),
+                Verdict::Allow {
+                    risk: Risk::Dangerous,
+                    reason,
+                } if session(ctx).is_none_or(|s| s.pixel_policy != PixelPolicy::AskEach) => {
+                    return Err(ToolError::Denied(format!(
+                        "{reason}, so the user has to approve it: use ui_set_text"
+                    )));
+                }
+                _ => {}
+            }
+        }
+        pixel(ctx, w, InputEvent::Type { text: a.text }).await
     }
 }
 
@@ -980,32 +1264,25 @@ pub struct InputKeys;
 impl TypedTool for InputKeys {
     type Args = KeysArgs;
     const NAME: &'static str = "input_keys";
-    const DESCRIPTION: &'static str = "LAST RESORT: press a key chord with the real keyboard and get a fresh screenshot. Prefer ui_keys. Asks the user.";
+    const DESCRIPTION: &'static str = "Press a key chord like ui_keys, and get a fresh screenshot of the result. For games and canvases.";
     fn assess(&self, a: &KeysArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
-        let w = session(ctx).and_then(|s| s.target()).unwrap_or_default();
-        if let Verdict::Refuse(why) =
-            classify(&ActionKind::Keys { combo: &a.combo }, None, None, &w)
-        {
-            return Err(ToolError::Denied(why));
-        }
-        assess_pixel(ctx, format!("Press {}", a.combo))
+        assess_key(ctx, &a.combo, format!("Press {}", a.combo))
     }
     async fn run(&self, a: KeysArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
         let combo = crate::keys::KeyCombo::parse(&a.combo).map_err(ToolError::InvalidArgs)?;
-        pixel(
-            ctx,
-            InputEvent::Keys {
-                combo: combo.to_string(),
-            },
-        )
-        .await
+        let w = live_target(ctx).await?;
+        approved(ctx, &w);
+        let combo = combo.to_string();
+        pixel(ctx, w, InputEvent::Keys { combo }).await
     }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct InputScrollArgs {
-    pub x: i32,
-    pub y: i32,
+    pub x: f64,
+    pub y: f64,
+    #[serde(flatten)]
+    pub space: Space,
     /// Wheel notches; positive scrolls down.
     pub dy: i32,
 }
@@ -1016,21 +1293,17 @@ impl TypedTool for InputScroll {
     type Args = InputScrollArgs;
     const NAME: &'static str = "input_scroll";
     const DESCRIPTION: &'static str =
-        "LAST RESORT: turn the mouse wheel at a point of the latest screenshot. Prefer ui_scroll.";
+        "Turn the mouse wheel at a point. Prefer ui_scroll for an element that has a ref.";
     fn assess(&self, a: &InputScrollArgs, ctx: &ToolContext) -> Result<Assessment, ToolError> {
-        map_point(ctx, a.x, a.y)?;
-        assess_pixel(ctx, format!("Scroll {} at ({}, {})", a.dy, a.x, a.y))
+        a.space.point(ctx, &known_target(ctx)?, a.x, a.y)?;
+        let at = a.space.label(a.x, a.y);
+        assess_pixel(ctx, format!("Scroll {} at {at}", a.dy))
     }
     async fn run(&self, a: InputScrollArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let (x, y) = map_point(ctx, a.x, a.y)?;
-        pixel(
-            ctx,
-            InputEvent::Scroll {
-                x,
-                y,
-                dy: a.dy.clamp(-30, 30),
-            },
-        )
-        .await
+        let w = live_target(ctx).await?;
+        let (x, y) = a.space.point(ctx, &w, a.x, a.y)?;
+        approved(ctx, &w);
+        let dy = a.dy.clamp(-30, 30);
+        pixel(ctx, w, InputEvent::Scroll { x, y, dy }).await
     }
 }

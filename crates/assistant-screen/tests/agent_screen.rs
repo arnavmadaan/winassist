@@ -334,3 +334,141 @@ async fn send_needs_approval_and_runs_when_allowed() {
     assert_eq!(confirm.1.lock().unwrap()[0].risk, Risk::Dangerous);
     assert_eq!(backend.actions(), vec!["click e1 \"Send\""]);
 }
+
+/// Every request asks once at most, and nothing here should be refused by it.
+async fn run(agent: &Agent, allow: bool) -> Vec<ConfirmRequest> {
+    let confirm = Recorder(allow, Mutex::new(vec![]));
+    agent
+        .run_turn(&mut vec![Message::system("s")], "x", &|_| {}, &confirm)
+        .await
+        .unwrap();
+    confirm.1.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn draws_without_a_screenshot() {
+    let drag = json!({"points": [{"x": 10, "y": 50}, {"x": 60, "y": 90}], "units": "percent", "hold": ["shift"]});
+    let (agent, backend, p) = setup(
+        vec![call("input_drag", drag), Message::assistant("done")],
+        PixelPolicy::AskOnce,
+    );
+    let asked = run(&agent, true).await;
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0]
+            .summary
+            .starts_with("Use the mouse and keyboard in msedge.exe for this task."),
+        "{}",
+        asked[0].summary
+    );
+    assert_eq!(
+        backend.actions(),
+        [
+            "input Drag { points: [(128, 400), (767, 719)], button: Left, hold: [Shift] }"
+                .to_string()
+        ]
+    );
+    assert!(tool_results(&p)[0].contains("fresh screenshot"));
+}
+
+#[tokio::test]
+async fn points_can_be_inside_an_element() {
+    let (agent, backend, _) = setup(
+        vec![
+            call("screen_snapshot", json!({})),
+            call(
+                "input_click_at",
+                json!({"ref": "e3", "x": 50, "y": 50, "button": "right"}),
+            ),
+            Message::assistant("done"),
+        ],
+        PixelPolicy::AskOnce,
+    );
+    run(&agent, true).await;
+    let node = backend
+        .cached_node(&assistant_core::screen::NodeRef::new(3))
+        .unwrap();
+    let did = backend.actions().join("");
+    assert!(did.contains("button: Right"), "{did}");
+    let r = node.rect;
+    let mid = |lo: i32, len: i32| lo + ((len - 1) as f64 / 2.0).round() as i32;
+    let want = format!("x: {}, y: {}", mid(r.x, r.w), mid(r.y, r.h));
+    assert!(did.contains(&want), "{did} should have {want}");
+}
+
+#[tokio::test]
+async fn allowing_the_mouse_does_not_allow_pressing_delete() {
+    // "Delete all" is e2: aim the raw mouse at it after the task was approved.
+    let (agent, backend, p) = setup(
+        vec![
+            call("screen_snapshot", json!({})),
+            call("input_click_at", json!({"ref": "e2", "x": 50, "y": 50})),
+            Message::assistant("done"),
+        ],
+        PixelPolicy::AskOnce,
+    );
+    run(&agent, true).await;
+    assert!(backend.actions().is_empty(), "{:?}", backend.actions());
+    assert!(
+        tool_results(&p).last().unwrap().contains("use ui_click"),
+        "{:?}",
+        tool_results(&p)
+    );
+}
+
+#[tokio::test]
+async fn denying_the_mouse_does_nothing() {
+    let (agent, backend, _) = setup(
+        vec![
+            call("input_move", json!({"units": "percent", "x": 50, "y": 50})),
+            Message::assistant("ok"),
+        ],
+        PixelPolicy::AskOnce,
+    );
+    assert_eq!(run(&agent, false).await.len(), 1);
+    assert!(backend.actions().is_empty());
+}
+
+/// A model that refuses pictures, like a text-only one behind a custom address.
+struct Blind(MockProvider);
+#[async_trait]
+impl assistant_core::llm::LlmProvider for Blind {
+    fn id(&self) -> &str {
+        "blind"
+    }
+    fn model(&self) -> &str {
+        "blind"
+    }
+    async fn chat(
+        &self,
+        messages: &[Message],
+        tools: &[assistant_core::llm::ToolSpec],
+    ) -> Result<assistant_core::llm::ChatResponse, assistant_core::llm::LlmError> {
+        if messages.iter().any(|m| !m.images.is_empty()) {
+            return Err(assistant_core::llm::LlmError::Api {
+                provider: "Custom".into(),
+                status: 400,
+                body: "this model does not support image input".into(),
+            });
+        }
+        self.0.chat(messages, tools).await
+    }
+}
+
+#[tokio::test]
+async fn goes_on_without_pictures_when_the_model_refuses_them() {
+    let at = |x: i32| json!({"units": "percent", "x": x, "y": 90});
+    let (mut agent, backend, _) = setup(vec![], PixelPolicy::AskOnce);
+    let model = Arc::new(Blind(MockProvider::new(vec![
+        call("input_click_at", at(80)),
+        call("screen_screenshot", json!({})),
+        call("input_click_at", at(90)),
+        Message::assistant("done"),
+    ])));
+    agent.provider = model.clone();
+    run(&agent, true).await;
+    assert_eq!(backend.actions().len(), 2);
+    let said = tool_results(&model.0);
+    assert!(said[1].contains("can't look at pictures"), "{said:?}");
+    assert!(said[2].contains("no picture of the result"), "{said:?}");
+}

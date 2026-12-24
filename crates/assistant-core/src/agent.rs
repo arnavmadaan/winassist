@@ -153,7 +153,22 @@ impl Agent {
             }
             emit(AgentEvent::Thinking);
             let on_text = |t: &str| emit(AgentEvent::AssistantDelta(t.to_string()));
-            let resp = match self.provider.chat_stream(history, &specs, &on_text).await {
+            let mut resp = self.provider.chat_stream(history, &specs, &on_text).await;
+            // Models that can't see answer an image with an error of their
+            // own wording: try once more without images.
+            if let Err(LlmError::Api { status, .. }) = &resp
+                && matches!(status, 400 | 404 | 415 | 422 | 500)
+                && images::strip(history)
+            {
+                resp = self.provider.chat_stream(history, &specs, &on_text).await;
+                if resp.is_ok()
+                    && let Some(s) = &self.ctx.session
+                {
+                    tracing::info!("the model takes no images; going on without screenshots");
+                    s.no_images.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            let resp = match resp {
                 Ok(r) => r,
                 Err(e) => {
                     emit(AgentEvent::Error(e.to_string()));
@@ -183,6 +198,8 @@ impl Agent {
                 let r = self
                     .execute(&call.id, &call.name, call.arguments, emit, confirmer)
                     .await;
+                // Names only: arguments and results can be private.
+                tracing::info!(tool = %call.name, ok = r.ok, "tool");
                 let mut m = Message::tool_result(call.id, r.output, !r.ok).with_images(r.images);
                 m.prune_note = r.prune_note;
                 history.push(m);

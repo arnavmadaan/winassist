@@ -483,3 +483,17 @@ be pressed.
 text and on things that only inform, and drawing the logo in code (a rendered
 logo needs its own small sizes).
 **Cost:** the wall texture and wide typeface are back in the exe.
+
+## ADR-061 · The main chat uses the mouse, approved once per app and task (2026-12-24)
+**Choice:** screen tools are on in the main chat. The mouse and raw keyboard are
+approved once per app and task, and that covers pictures of the window. A raw
+click on a risky control is refused, so it goes through `ui_click`, which asks.
+The pop-up's shortcut is Ctrl+Alt+W. Settings saved by older versions move to
+these defaults once.
+**Why:** a request typed in the main chat opened Paint and stopped there. Drawing
+takes many actions, and asking for each one is unusable. Ctrl+Alt+Space belongs
+to Claude's desktop app on many PCs.
+**Rejected:** dropping approvals for risky steps, and picking a free shortcut
+silently (nobody would know which).
+**Cost:** a control that an app doesn't expose can be clicked without its own
+question. "Every time" in Settings > Safety restores the old behaviour.
