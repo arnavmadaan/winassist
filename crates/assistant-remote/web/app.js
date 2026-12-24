@@ -168,7 +168,7 @@ function addStep(id, summary) {
 // Used by the card in the chat and by the sheet (settings.js).
 function approval(m) {
   const risky = m.risk === "dangerous", ask = el("div", "ask"), row = el("div", "row");
-  ask.append(risky ? "This one is risky. Is it OK?" : "Is this OK?");
+  ask.append(risky ? "Please check this one. Is it OK?" : "Is this OK?");
   const deny = el("button", "", "Deny"), allow = el("button", risky ? "danger" : "primary", "Allow");
   deny.onclick = () => send({ t: "approve", id: m.id, allow: false });
   allow.onclick = () => send({ t: "approve", id: m.id, allow: true });

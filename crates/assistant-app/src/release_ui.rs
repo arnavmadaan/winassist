@@ -43,14 +43,20 @@ pub fn phone_address(ui: &mut egui::Ui, r: &mut RemoteSettings, token: &mut Stri
                 assistant_remote::permanent::CLOUDFLARE_DASHBOARD,
             );
             theme::field(ui, "Address");
-            ui.add(theme::text_box(&mut r.hostname).hint_text("pc.example.com"));
+            theme::typed(
+                ui,
+                theme::text_box(&mut r.hostname).hint_text("pc.example.com"),
+            );
             theme::field(ui, "Tunnel token");
             let saved = crate::remote::tunnel_token().is_some();
-            ui.add(theme::text_box(token).password(true).hint_text(if saved {
-                "Saved (paste to replace)"
-            } else {
-                "Paste the command or token"
-            }));
+            theme::typed(
+                ui,
+                theme::text_box(token).password(true).hint_text(if saved {
+                    "Saved (paste to replace)"
+                } else {
+                    "Paste the command or token"
+                }),
+            );
         });
     }
 }
@@ -173,6 +179,8 @@ pub fn update_bar(ui: &mut egui::Ui, u: &Updater, busy: bool, error: &mut Option
         })
         .inner
     });
+    ui.add_space(8.0);
+    theme::floor(ui, ui.min_rect());
     if !press {
         return false;
     }

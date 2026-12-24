@@ -23,7 +23,8 @@ pub fn create(ctx: Context, quitting: Arc<AtomicBool>) -> anyhow::Result<TrayIco
     menu.append(&quit)?;
     let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
 
-    let icon = Icon::from_rgba(crate::icon::rgba(), crate::icon::SIZE, crate::icon::SIZE)?;
+    let (width, height, rgba) = crate::icon::pixels(crate::icon::TRAY);
+    let icon = Icon::from_rgba(rgba, width, height)?;
     let tray = TrayIconBuilder::new()
         .with_tooltip("WinAssist")
         .with_icon(icon)

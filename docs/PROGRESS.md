@@ -1,5 +1,21 @@
 # Progress log
 
+## 2026-12-24 · Blocks with depth, and the new logo
+
+**Done**
+- The chat, approvals, alarms, Settings, pairing, the pop-up and the phone page
+  keep the minimal layout and get boxy shapes, concrete, heavy type and depth:
+  [features/look.md](features/look.md), ADR-060.
+- Large type is slightly smaller. The approval question is worded more calmly,
+  in lighter type on a softer orange. What needs approval is unchanged.
+- New logo in the window, tray, .exe and phone page.
+
+**Verified:** unit tests, and Linux runs of the chat (light and dark), first
+start, pairing, pop-up, voice, and the phone page (chat, approvals, screen,
+touch, settings, voice), in windows from 380 to 1280 px wide.
+
+**Not verified:** a real phone, Windows 10, high-contrast mode.
+
 ## 2026-12-24 · Paste works (0.2.0-beta.3)
 
 - Nothing copied in another program could be pasted into WinAssist, and text
