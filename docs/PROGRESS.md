@@ -1,5 +1,19 @@
 # Progress log
 
+## 2026-12-24 · Mouse control from the main chat, new shortcut
+
+**Done** (ADR-061, [features/sky.md](features/sky.md))
+- The main chat operates apps by default. New `input_drag` and `input_move`;
+  points can be percent, for models that can't see pictures.
+- Mouse use is approved once per app and task. Raw clicks on risky controls are
+  refused.
+- The pop-up opens with Ctrl+Alt+W, and the main window says so when another app
+  owns that. It moves to a corner while a task uses an app.
+- Custom providers get pictures, with a retry without them if they are refused.
+- Older settings change over once (`Config.version`).
+
+**Not verified:** a real model; the steps are scripted in CI.
+
 ## 2026-12-24 · Blocks with depth, and the new logo
 
 **Done**
