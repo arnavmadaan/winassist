@@ -9,6 +9,8 @@
   refused.
 - The pop-up opens with Ctrl+Alt+W, and the main window says so when another app
   owns that. It moves to a corner while a task uses an app.
+- Enter sends in the pop-up. It never had: only the arrow button did.
+- `winassist.log` lists the tools a task used, by name only.
 - Custom providers get pictures, with a retry without them if they are refused.
 - Older settings change over once (`Config.version`).
 

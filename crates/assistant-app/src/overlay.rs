@@ -742,6 +742,8 @@ impl Overlay {
                 )
             })
             .inner;
+        // Read before the focus is given back below: egui then forgets it was lost.
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if self.frames <= 3
             || (!edit.has_focus()
                 && ui.memory(|m| m.focused().is_none())
@@ -749,7 +751,6 @@ impl Overlay {
         {
             edit.request_focus();
         }
-        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if let Some(v) = voice {
             v.button(ui, end.translate(vec2(-BAR, 0.0)), Target::Overlay);
         }

@@ -198,6 +198,8 @@ impl Agent {
                 let r = self
                     .execute(&call.id, &call.name, call.arguments, emit, confirmer)
                     .await;
+                // Names only: arguments and results can be private.
+                tracing::info!(tool = %call.name, ok = r.ok, "tool");
                 let mut m = Message::tool_result(call.id, r.output, !r.ok).with_images(r.images);
                 m.prune_note = r.prune_note;
                 history.push(m);

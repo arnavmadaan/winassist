@@ -78,6 +78,17 @@ function Popup {
   foreach ($w in Windows) { $r = $w.Current.BoundingRectangle; if ([Math]::Abs($r.Width - 560) -lt 4) { return $r } }
   return $null
 }
+# What the main window says, for the log.
+function Says {
+  foreach ($w in Windows) {
+    foreach ($e in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+      if ($e.Current.Name) { Write-Host "  | $($e.Current.Name)" }
+    }
+  }
+}
+# Room for all of Paint's shapes; the screen of a CI machine is 1024 x 768.
+powershell -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" | Out-Null
+Start-Sleep -Seconds 2
 $wsh = New-Object -ComObject WScript.Shell
 # A program that owns a Ctrl+Alt shortcut, and does nothing with it.
 function Take($vk) {
@@ -95,7 +106,7 @@ $started = @()
 $app = $null
 try {
   $started += Take 32
-  $started += Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden
+  $started += Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden -RedirectStandardError "$Out\model.txt"
   Start-Sleep -Seconds 2
   $app = Start-Process $Exe -PassThru; Start-Sleep -Seconds 6
 
@@ -115,7 +126,9 @@ try {
     Press (Named "Allow" 5)
   }
   Start-Sleep -Seconds 4
-  $null = Shot "paint-2-done"
+  Says
+  $null = $wsh.AppActivate("WinAssist"); Start-Sleep -Milliseconds 700
+  $null = Shot "paint-2-chat"
   $null = $wsh.AppActivate($paint.Id); Start-Sleep -Milliseconds 700
   $after = Shot "paint-2-rectangle"
   $r = $AE::FromHandle($paint.MainWindowHandle).Current.BoundingRectangle
@@ -155,7 +168,7 @@ try {
   Check "wave-drawn" ($n -gt 150) "$n pixels changed on the canvas"
   $p = Popup
   Check "popup-stays-with-the-answer" ($null -ne $p) "$p"
-  Get-Content (Join-Path $cfgDir "winassist.log") -Tail 60
+  Get-Content (Join-Path $cfgDir "winassist.log") -Tail 60; Get-Content "$Out\model.txt"
   Stop-Process -Id $app.Id; Start-Sleep -Seconds 1
 
   # 4. The new shortcut is taken as well.
