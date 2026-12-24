@@ -1,0 +1,5 @@
+key box: Ctrl+V: True
+key box: right-click, Paste: True
+chat box: Ctrl+V: True
+chat box: Ctrl+C reaches other programs, 40 of 40 times: True
+wrong address: the chat is free again: True

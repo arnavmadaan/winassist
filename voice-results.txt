@@ -1,0 +1,10 @@
+
+PASS speech-service-ready Whisper base.en
+PASS no-microphone-message clear message, app still running: True
+PASS virtual-microphone VB-CABLE recording devices: 1
+PASS blocked-microphone-message points to the privacy setting
+PASS microphone-recorded-and-transcribed HEARD 3.60s auth=no text='Switch to dark mode.'
+PASS spoken-command-ran Windows is in dark mode
+PASS window-follows-dark-mode brightness 0.1392157
+PASS overlay-heard HEARD 3.86s auth=no text='Switch to dark mode.'
+PASS transcript-not-logged the log has timings only
