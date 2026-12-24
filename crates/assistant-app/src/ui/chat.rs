@@ -2,13 +2,11 @@
 
 use super::*;
 use crate::markdown;
-use crate::theme::{self, BLUE, Icon, Kind, RED, Step, pal};
+use crate::theme::{self, BAR, BLUE, Icon, Kind, LIME, PAD, RED, Step, WALL, pal};
 use eframe::egui::{self, Align, Frame, Label, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 /// Height of the row at the top of every screen.
-pub(super) const HEAD: f32 = 44.0;
-/// Height of the bar with one line in it.
-const BAR: f32 = 64.0;
+pub(super) const HEAD: f32 = 46.0;
 
 /// Things to try, shown in an empty chat. Clicking one sends it.
 const IDEAS: [&str; 4] = [
@@ -20,24 +18,29 @@ const IDEAS: [&str; 4] = [
 
 impl App {
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), HEAD),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.add_space(12.0);
-                if theme::quiet(ui, "Settings").clicked() {
-                    self.open_settings();
-                }
-                if !self.items.is_empty() && theme::quiet(ui, "New chat").clicked() {
-                    let _ = self.cmd.send(Command::NewChat);
-                    self.remote.hub.publish(PcMsg::ChatCleared);
-                    self.items.clear();
-                    self.busy = false;
-                }
-                self.alarms_button(ui);
-            },
-        );
+        let size = vec2(ui.available_width(), HEAD);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let inside = rect.with_max_y(rect.bottom() - WALL);
+        let mark = inside.with_max_x(rect.left() + HEAD - WALL);
+        theme::logo(ui, mark);
+        theme::side(ui, inside.with_min_x(mark.right()));
+        let words = egui::UiBuilder::new()
+            .max_rect(inside)
+            .layout(Layout::right_to_left(Align::Min));
+        ui.scope_builder(words, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            if theme::head_button(ui, "Settings").clicked() {
+                self.open_settings();
+            }
+            if !self.items.is_empty() && theme::head_button(ui, "New chat").clicked() {
+                let _ = self.cmd.send(Command::NewChat);
+                self.remote.hub.publish(PcMsg::ChatCleared);
+                self.items.clear();
+                self.busy = false;
+            }
+            self.alarms_button(ui);
+        });
+        theme::floor(ui, rect);
     }
 
     fn alarms_button(&mut self, ui: &mut egui::Ui) {
@@ -46,7 +49,7 @@ impl App {
             return;
         }
         let name = format!("Alarms ({})", upcoming.len());
-        let r = theme::quiet(ui, &name);
+        let r = theme::head_button(ui, &name);
         egui::Popup::menu(&r)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -78,34 +81,47 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 theme::column(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let mut i = 0;
-                    while i < self.items.len() {
-                        let steps = self.items[i..]
-                            .iter()
-                            .take_while(|it| matches!(it, Item::Tool { .. }))
-                            .count();
-                        if steps > 0 {
-                            ui.add_space(6.0);
-                            did(ui, i, &self.items[i..i + steps]);
-                            i += steps;
-                        } else {
-                            item(ui, i, &self.items[i]);
-                            i += 1;
+                    theme::beside_line(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let mut line: Option<theme::Line> = None;
+                        let mut i = 0;
+                        while i < self.items.len() {
+                            let steps = self.items[i..]
+                                .iter()
+                                .take_while(|it| matches!(it, Item::Tool { .. }))
+                                .count();
+                            if steps > 0 {
+                                ui.add_space(6.0);
+                                did(ui, i, &self.items[i..i + steps]);
+                                i += steps;
+                            } else {
+                                if matches!(self.items[i], Item::User(_) | Item::PhoneUser(..)) {
+                                    if let Some(l) = line.take() {
+                                        l.end(ui);
+                                    }
+                                    ui.add_space(if i == 0 { 20.0 } else { 30.0 });
+                                    line = Some(theme::Line::start(ui));
+                                }
+                                item(ui, &self.items[i]);
+                                i += 1;
+                            }
                         }
-                    }
-                    let waiting = matches!(
-                        self.items.last(),
-                        Some(Item::Tool {
-                            status: ToolStatus::Running,
-                            ..
-                        })
-                    );
-                    if self.busy && !self.live && !waiting {
-                        ui.add_space(6.0);
-                        theme::step_row(ui, "Working", Step::Running, None);
-                    }
-                    ui.add_space(28.0);
+                        let waiting = matches!(
+                            self.items.last(),
+                            Some(Item::Tool {
+                                status: ToolStatus::Running,
+                                ..
+                            })
+                        );
+                        if self.busy && !self.live && !waiting {
+                            ui.add_space(6.0);
+                            theme::step_row(ui, "Working", Step::Running, None);
+                        }
+                        if let Some(l) = line {
+                            l.end(ui);
+                        }
+                        ui.add_space(28.0);
+                    })
                 });
             });
     }
@@ -123,11 +139,15 @@ impl App {
                     // Everything stands on the bar.
                     let id = ui.scope_id().with("welcome height");
                     let own = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(290.0);
-                    ui.add_space((h - own - 16.0).max(0.0));
+                    ui.add_space((h - own - PAD).max(0.0));
                     let top = ui.cursor().top();
-                    let title = RichText::new("What can I do for you?").font(theme::semi(29.0));
-                    ui.add(Label::new(title.color(p.ink)).selectable(false));
-                    ui.add_space(4.0);
+                    let title = "What can I do for you?";
+                    let room = vec2(ui.available_width().min(560.0), 124.0);
+                    let g = theme::pour(ui, title, room, (28.0, 54.0), false);
+                    let (at, r) = ui.allocate_exact_size(g.size(), Sense::hover());
+                    ui.painter().galley(at.min, g, p.ink);
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+                    ui.add_space(10.0);
                     let mut tip = String::new();
                     if self.cfg.overlay.enabled {
                         tip = format!("{} brings me up in any app.", self.cfg.overlay.hotkey);
@@ -139,6 +159,7 @@ impl App {
                         theme::note(ui, tip.trim());
                     }
                     ui.add_space(14.0);
+                    ui.spacing_mut().item_spacing.y = -WALL;
                     for text in IDEAS {
                         if idea(ui, text) {
                             pick = Some(text);
@@ -185,10 +206,10 @@ impl App {
         let id = egui::Id::unique("composer");
         let start = ui.cursor().min;
         let full = ui.available_width();
-        let buttons = if mic { 104.0 } else { 60.0 };
-        let w = full - 22.0 - buttons - 4.0;
-        let slot = Rect::from_min_size(start + vec2(22.0, 0.0), vec2(w, BAR));
-        let font = theme::regular(18.0);
+        let buttons = if mic { 2.0 * BAR } else { BAR };
+        let w = full - PAD - buttons - 14.0;
+        let slot = Rect::from_min_size(start + vec2(PAD, 0.0), vec2(w, BAR));
+        let font = theme::regular(17.0);
         let edit = ui
             .scope_builder(egui::UiBuilder::new().max_rect(slot), |ui| {
                 ScrollArea::vertical()
@@ -198,7 +219,7 @@ impl App {
                         ui.add(
                             TextEdit::multiline(&mut self.input)
                                 .id(id)
-                                .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 21)))
+                                .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 23)))
                                 .font(font.clone())
                                 .text_color(Color32::WHITE)
                                 .hint_text(
@@ -229,21 +250,18 @@ impl App {
         let all = Rect::from_min_size(start, vec2(full, h));
         ui.advance_cursor_after_rect(all);
         // The buttons stay at the last line of a long message.
-        let end = Rect::from_center_size(
-            all.right_bottom() - vec2(32.0, BAR / 2.0),
-            Vec2::splat(44.0),
-        );
+        let end = Rect::from_min_max(all.right_bottom() - Vec2::splat(BAR), all.right_bottom());
         if mic {
-            let rect = end.translate(vec2(-48.0, 0.0));
+            let rect = end.translate(vec2(-BAR, 0.0));
             self.voice.button(ui, rect, Target::Chat);
         }
         if self.busy {
-            if theme::round(ui, end, Icon::Stop, "Stop", Kind::OnBar).clicked() {
+            if theme::block(ui, end, Icon::Stop, "Stop", Kind::OnBar).clicked() {
                 let _ = self.cmd.send(Command::Stop);
             }
             return;
         }
-        if theme::round(ui, end, Icon::Up, "Send", Kind::OnBar).clicked() || enter {
+        if theme::block(ui, end, Icon::Up, "Send", Kind::OnBar).clicked() || enter {
             self.send();
             edit.request_focus();
         }
@@ -269,7 +287,8 @@ impl App {
                 req.risk == Risk::Dangerous,
                 room,
             );
-            theme::more(ui, "Details", Color32::WHITE, |ui| {
+            let ink = theme::bar_ink(ui).unwrap_or(Color32::WHITE);
+            theme::more(ui, "Details", ink, |ui| {
                 ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(&req.tool).monospace());
@@ -309,7 +328,7 @@ impl App {
             return;
         };
         let mut answer = None;
-        theme::dock(ctx, "winassist-alarm", BLUE, |ui| {
+        theme::dock(ctx, "winassist-alarm", LIME, |ui| {
             let line = |text: String, font| Label::new(RichText::new(text).font(font)).wrap();
             let mut what = a.next.format("%a %d %b").to_string();
             if a.missed {
@@ -318,8 +337,9 @@ impl App {
             ui.add(line(what, theme::regular(15.0)));
             ui.spacing_mut().item_spacing.y = 0.0;
             let time = a.next.format("%H:%M").to_string();
-            ui.add(line(time, theme::semi(76.0)));
-            ui.add(line(a.label.clone(), theme::semi(22.0)));
+            let room = vec2(ui.available_width(), 170.0);
+            big(ui, &time, room, (60.0, 150.0), false);
+            big(ui, &a.label, vec2(room.x, 70.0), (20.0, 30.0), false);
             ui.add_space(6.0);
             answer = theme::two_answers(ui, "Snooze 10 min", "Dismiss");
         });
@@ -337,55 +357,67 @@ impl App {
 pub fn approval(ui: &mut egui::Ui, tool: &str, summary: &str, risky: bool, room: f32) {
     let ask = match (tool, risky) {
         ("screen_screenshot", _) => "Can I take a screenshot?",
-        (_, true) => "This one is risky. Is it OK?",
+        (_, true) => "Please check this one. Is it OK?",
         _ => "Is this OK?",
     };
     ui.label(RichText::new(ask).size(15.0));
+    let room = vec2(ui.available_width(), room.max(80.0));
     ScrollArea::vertical()
         .id_salt("summary")
-        .max_height(room.max(80.0))
-        .show(ui, |ui| {
-            let summary = RichText::new(summary).font(theme::semi(21.0));
-            ui.add(Label::new(summary).wrap().selectable(true));
-        });
+        .max_height(room.y)
+        .show(ui, |ui| big(ui, summary, room, (18.0, 31.0), true));
 }
 
-/// Something to try: plain text until you point at it. True when pressed.
+/// Heavy words, as large as fits in `room`.
+fn big(ui: &mut egui::Ui, text: &str, room: Vec2, sizes: (f32, f32), calm: bool) {
+    let g = theme::pour(ui, text, room, sizes, calm);
+    ui.add(Label::new(g).selectable(true));
+}
+
+/// Something to try, in a block that shares its joints with the next one. True
+/// when pressed.
 fn idea(ui: &mut egui::Ui, text: &str) -> bool {
     let p = pal(ui);
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-    let over = r.hovered() || r.has_focus();
-    if over {
-        ui.painter()
-            .rect_filled(rect.expand2(vec2(14.0, 0.0)), 12.0, p.hover);
-        let at = pos2(rect.right() - 8.0, rect.center().y);
-        theme::icon(ui.painter(), at, 17.0, Icon::Right, p.ink);
-    }
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
+    let (fill, ink) = if r.hovered() || r.has_focus() {
+        (p.ink, p.on_ink)
+    } else {
+        (p.surface, p.ink)
+    };
+    let edge = egui::Stroke::new(WALL, p.line);
+    ui.painter()
+        .rect(rect, 0.0, fill, edge, egui::StrokeKind::Inside);
+    let y = rect.center().y + theme::key(ui, rect.shrink(WALL), &r).y;
+    theme::icon(
+        ui.painter(),
+        pos2(rect.right() - 24.0, y),
+        16.0,
+        Icon::Right,
+        ink,
+    );
     ui.painter().text(
-        rect.left_center(),
+        pos2(rect.left() + 18.0, y),
         egui::Align2::LEFT_CENTER,
         text,
-        theme::regular(17.0),
-        p.ink,
+        theme::semi(16.0),
+        ink,
     );
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-fn item(ui: &mut egui::Ui, i: usize, it: &Item) {
+fn item(ui: &mut egui::Ui, it: &Item) {
     match it {
         Item::User(t) => {
-            ui.add_space(if i == 0 { 10.0 } else { 34.0 });
             theme::request(ui, t);
         }
         Item::PhoneUser(t, device) => {
-            ui.add_space(if i == 0 { 10.0 } else { 34.0 });
-            theme::note(ui, format!("From {device}"));
             theme::request(ui, t);
+            theme::note(ui, format!("From {device}"));
         }
         Item::Assistant(t) => {
             ui.add_space(10.0);
-            ui.scope(|ui| markdown::show(ui, t, 16.5));
+            ui.scope(|ui| markdown::show(ui, t, 16.0));
         }
         Item::Error(e) => {
             ui.add_space(10.0);

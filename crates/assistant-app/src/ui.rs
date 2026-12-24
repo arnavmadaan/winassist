@@ -515,8 +515,7 @@ impl eframe::App for App {
             self.dressed = Some(dark);
         }
         let bare = || egui::Frame::NONE;
-        let page = crate::theme::pal(ui).bg;
-        ui.painter().rect_filled(ctx.viewport_rect(), 0.0, page);
+        crate::theme::page(ui);
         if matches!(self.updates.state(), crate::updater::State::Ready(..)) {
             let mut quit = false;
             egui::Panel::top("update")

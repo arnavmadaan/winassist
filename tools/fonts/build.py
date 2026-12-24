@@ -1,13 +1,11 @@
 """Rebuild the bundled fonts, both for the desktop app and the phone page.
 
     pip install fonttools brotli
-    base=https://raw.githubusercontent.com/google/fonts/main/ofl
-    curl -Lo Next.ttf "$base/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext%5Bwght%5D.ttf"
-    curl -Lo Mono.ttf "$base/atkinsonhyperlegiblemono/AtkinsonHyperlegibleMono%5Bwght%5D.ttf"
-    python3 tools/fonts/build.py Next.ttf Mono.ttf
+    curl -Lo Archivo.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/archivo/Archivo%5Bwdth%2Cwght%5D.ttf"
+    python3 tools/fonts/build.py Archivo.ttf
 
-Writes both with the Latin letters and the weights that are used, and a .woff2
-version of the first for the phone.
+Writes Archivo.ttf (Latin letters; every width and the weights that are used)
+and its .woff2 version.
 """
 import pathlib, subprocess, sys
 
@@ -19,13 +17,9 @@ root = pathlib.Path(__file__).resolve().parents[2]
 fonts = root / "crates/assistant-app/assets/fonts"
 web = root / "crates/assistant-remote/web/vendor"
 
-small = root / "target/weights.ttf"
+small = root / "target/archivo-axes.ttf"
 small.parent.mkdir(exist_ok=True)
-for source, weights, outs in [
-    (sys.argv[1], "400:700", [(fonts / "AtkinsonHyperlegibleNext.ttf", []), (web / "atkinson.woff2", ["--flavor=woff2"])]),
-    (sys.argv[2], "400:401", [(fonts / "AtkinsonHyperlegibleMono.ttf", [])]),
-]:
-    subprocess.check_call(["fonttools", "varLib.instancer", source, f"wght={weights}", "-q", "-o", str(small)])
-    for out, extra in outs:
-        subprocess.check_call(["pyftsubset", str(small), f"--unicodes={LATIN}", f"--output-file={out}",
-                               "--layout-features=kern,liga,mark,mkmk,ccmp,tnum,calt"] + extra)
+subprocess.check_call(["fonttools", "varLib.instancer", sys.argv[1], "wdth=62:125", "wght=400:900", "-q", "-o", str(small)])
+for out, extra in [(fonts / "Archivo.ttf", []), (web / "archivo.woff2", ["--flavor=woff2"])]:
+    subprocess.check_call(["pyftsubset", str(small), f"--unicodes={LATIN}", f"--output-file={out}",
+                           "--layout-features=kern,liga,mark,mkmk,ccmp,tnum,calt"] + extra)

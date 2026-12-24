@@ -1,17 +1,33 @@
-"""Draw the phone page's app icons: same star as assistant-app/src/icon.rs, but
-a full square, because phones cut their own corners.
+"""Take the finished logo files into the app and the phone page.
 
-    pip install numpy pillow
-    python3 tools/icon/build.py
+    pip install pillow
+    python3 tools/icon/build.py <folder with winassist-*.png and phone-maskable-*.png>
+
+The small sizes are drawn by hand, so nothing is scaled here: files are only
+checked, stripped of extra data and put in place. The logo has its own light
+(from the upper left) and its own frame. Don't tint or crop it.
 """
 import pathlib
-import numpy as np
+import sys
 from PIL import Image
 
-web = pathlib.Path(__file__).resolve().parents[2] / "crates/assistant-remote/web"
-for size in (192, 512):
-    n = size * 4
-    a = np.abs((np.arange(n) + 0.5) / n * 2 - 1) ** 0.6
-    star = (a[:, None] + a[None, :] < 0.8**0.6).reshape(size, 4, size, 4).mean((1, 3))[..., None]
-    v = np.array([35, 71, 255]) * (1 - star) + 255 * star
-    Image.fromarray(v.round().astype("uint8")).save(web / f"icon-{size}.png", optimize=True)
+src = pathlib.Path(sys.argv[1])
+root = pathlib.Path(__file__).resolve().parents[2]
+app = root / "crates/assistant-app/assets/logo"
+web = root / "crates/assistant-remote/web"
+
+
+def take(name, size, out):
+    im = Image.open(src / name).convert("RGB")
+    assert im.size == (size, size), name
+    Image.frombytes("RGB", im.size, im.tobytes()).save(out, optimize=True)
+
+
+# 43 and 86 stand at the top of the window, 32 in the tray, 256 is the window's.
+for n in (32, 43, 86, 256):
+    take(f"winassist-{n}.png", n, app / f"{n}.png")
+(app / "winassist.ico").write_bytes((src / "winassist.ico").read_bytes())
+for n in (192, 512):
+    take(f"winassist-{n}.png", n, web / f"icon-{n}.png")
+    # Phones cut their own corners out of these.
+    take(f"phone-maskable-{n}.png", n, web / f"icon-maskable-{n}.png")
