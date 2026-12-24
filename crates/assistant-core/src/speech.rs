@@ -181,6 +181,7 @@ impl VoiceConfig {
         if base_url.is_empty() {
             return Err("Enter the speech server's address in Settings > Voice.".into());
         }
+        crate::llm::check_address(&base_url)?;
         Ok(SpeechTarget {
             service,
             base_url,

@@ -67,6 +67,16 @@ pub(crate) fn build_body(s: &ProviderSettings, messages: &[Message], tools: &[To
                 json!(if r == Reasoning::Low { "low" } else { "high" }),
             );
         }
+        // DeepInfra's models think unless told not to. Other servers may refuse
+        // a field they don't know, so they get none.
+        (ProviderKind::Custom, r) if s.base_url.contains("://api.deepinfra.com/") => {
+            let effort = match r {
+                Reasoning::Off => "none",
+                Reasoning::Low => "low",
+                Reasoning::High => "high",
+            };
+            body.insert("reasoning_effort".into(), json!(effort));
+        }
         _ => {}
     }
     Value::Object(body)
@@ -327,6 +337,16 @@ mod tests {
         assert_eq!(b["thinking"]["type"], "disabled");
         assert!(b.get("tools").is_none());
         assert_eq!(b["model"], "deepseek-flash");
+    }
+
+    #[test]
+    fn only_deepinfra_is_told_how_hard_to_think() {
+        let mut s = settings(ProviderKind::Custom, Reasoning::Off);
+        assert!(build_body(&s, &[], &[]).get("reasoning_effort").is_none());
+        s.base_url = "https://api.deepinfra.com/v1/openai".into();
+        assert_eq!(build_body(&s, &[], &[])["reasoning_effort"], "none");
+        s.reasoning = Reasoning::High;
+        assert_eq!(build_body(&s, &[], &[])["reasoning_effort"], "high");
     }
 
     #[test]

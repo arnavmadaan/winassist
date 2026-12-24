@@ -14,6 +14,20 @@
 
 **Not verified:** a real model; the steps are scripted in CI.
 
+## 2026-12-24 · A wrong address no longer looks like endless work
+
+- With text that isn't a web address as the model's Address, the request task
+  crashed and the chat showed "Working" forever. The Address is now checked on
+  save, on the PC and from the phone, and again before a request.
+- Any other crash during a reply now ends it with an error, and crashes are
+  written to `winassist.log`.
+- "Think before answering" works with DeepInfra (Custom, address
+  `https://api.deepinfra.com/v1/openai`), whose models think by default.
+  Not tried with a real DeepInfra key.
+- `paste.ps1` holds its keys for a moment, as a person does. With `SendKeys`,
+  which releases them in the same instant, Ctrl was sometimes lost and the copy
+  check failed. The copy itself was fine whenever Ctrl+C arrived.
+
 ## 2026-12-24 · Blocks with depth, and the new logo
 
 **Done**
@@ -26,7 +40,8 @@
 
 **Verified:** unit tests, and Linux runs of the chat (light and dark), first
 start, pairing, pop-up, voice, and the phone page (chat, approvals, screen,
-touch, settings, voice), in windows from 380 to 1280 px wide.
+touch, settings, voice), in windows from 380 to 1280 px wide. All Windows
+checks passed in CI.
 
 **Not verified:** a real phone, Windows 10, high-contrast mode.
 

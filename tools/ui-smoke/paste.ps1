@@ -2,6 +2,7 @@
 # Text that another program put on the clipboard is pasted into the API key box
 # with Ctrl+V and with right-click > Paste, then into the chat box. The saved key
 # is read back from Credential Manager. Any failed check fails the run.
+# Last, a wrong model address must end in an error, not in endless work.
 param([string]$Exe = "target\release\winassist.exe", [string]$Out = "screenshots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
@@ -14,6 +15,14 @@ public static class PasteTest {
     SetCursorPos(x, y); System.Threading.Thread.Sleep(200);
     mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80);
     mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(700);
+  }
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
+  // Ctrl + a key, held for a moment as a person does. SendKeys presses and
+  // releases both in the same instant, and now and then the Ctrl got lost.
+  public static void Ctrl(char key) {
+    foreach (var k in new[] { Tuple.Create((byte)0x11, 0u), Tuple.Create((byte)key, 0u), Tuple.Create((byte)key, 2u), Tuple.Create((byte)0x11, 2u) }) {
+      keybd_event(k.Item1, 0, k.Item2, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    }
   }
   [StructLayout(LayoutKind.Sequential)] struct Cred {
     public uint Flags, Type; public IntPtr Target, Comment; public long Written;
@@ -61,7 +70,7 @@ function Click($e, [switch]$Right) {
   $r = $e.Current.BoundingRectangle
   [PasteTest]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2), [bool]$Right)
 }
-function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 700 }
+function Ctrl($key) { [PasteTest]::Ctrl($key); Start-Sleep -Milliseconds 400 }
 
 $cfg = Join-Path $env:APPDATA "WinAssist\config.json"
 $kept = if (Test-Path $cfg) { Get-Content $cfg -Raw }
@@ -73,7 +82,7 @@ try {
   $null = (New-Object -ComObject WScript.Shell).AppActivate("WinAssist"); Start-Sleep 1
 
   Set-Clipboard "sk-pasted-with-ctrl-v-1111"
-  Click (Box); Keys "^v"; Shot "08-paste-key"
+  Click (Box); Ctrl "V"; Shot "08-paste-key"
   Click (Named "Save key")
   Check "key box: Ctrl+V" ([PasteTest]::Secret("WinAssist/deepseek") -ceq "sk-pasted-with-ctrl-v-1111")
 
@@ -84,12 +93,26 @@ try {
 
   Click (Named "Back to chat")
   Set-Clipboard "pasted into the chat"
-  Click (Box); Keys "^v"; Shot "10-paste-chat"
+  Click (Box); Ctrl "V"; Shot "10-paste-chat"
   $text = (Box).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
   Check "chat box: Ctrl+V" ($text -ceq "pasted into the chat")
-  Set-Clipboard "something else"
-  Keys "^a"; Keys "^c"
-  Check "chat box: Ctrl+C reaches other programs" ((Get-Clipboard -Raw).Trim() -ceq "pasted into the chat")
+  $missed = 0
+  foreach ($n in 1..40) {
+    Set-Clipboard "something else"
+    Ctrl "A"; Ctrl "C"
+    $got = "$(Get-Clipboard -Raw)".Trim()
+    if ($got -cne "pasted into the chat") { $missed++; Write-Host "copy ${n}: [$got]" }
+  }
+  Check "chat box: Ctrl+C reaches other programs, 40 of 40 times" ($missed -eq 0)
+
+  # A model name typed as the address used to leave the chat "Working" forever.
+  Stop-Process -Id $app.Id -Force; Start-Sleep 1
+  '{"provider":{"kind":"custom","base_url":"deepseek-ai/DeepSeek-V4.1-Flash-1214","model":"m","reasoning":"off"}}' | Set-Content $cfg
+  $app = Start-Process $Exe -PassThru
+  Click (Box)
+  Set-Clipboard "hello"; Ctrl "V"
+  Click (Named "Send"); Start-Sleep 2; Shot "11-wrong-address"
+  Check "wrong address: the chat is free again" ($null -ne (Named "Send"))
 } catch {
   Check "ran to the end ($_)" $false
 } finally {

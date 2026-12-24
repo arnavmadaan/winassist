@@ -5,7 +5,9 @@ use crate::secrets;
 use crate::voice::{TranscriptTo, VoiceEvent};
 use assistant_core::agent::{ConfirmRequest, TurnContext, system_prompt};
 use assistant_core::config::Config;
-use assistant_core::llm::{LlmProvider, Message, ProviderSettings, Reasoning, build_provider};
+use assistant_core::llm::{
+    LlmError, LlmProvider, Message, ProviderSettings, Reasoning, build_provider,
+};
 use assistant_core::policy::Risk;
 use assistant_core::screen::{
     CaptureOpts, ContextBundle, ReplaceTarget, ScreenBackend, ScreenSession, TargetWindow,
@@ -344,7 +346,24 @@ fn settings(cfg: &Config, reasoning: Reasoning) -> ProviderSettings {
 pub fn provider(cfg: &Config, reasoning: Reasoning) -> Result<Arc<dyn LlmProvider>, String> {
     build_provider(settings(cfg, reasoning))
         .map(Arc::from)
-        .map_err(|e| format!("{e}. Open Settings to add your key."))
+        .map_err(|e| match e {
+            LlmError::MissingKey(_) => format!("{e}. Open Settings to add your key."),
+            e => e.to_string(),
+        })
+}
+
+/// Ends the turn on screen if its task crashes, which would otherwise look
+/// like endless work.
+struct EndIfCrashed<F: Fn(AgentEvent)>(F);
+
+impl<F: Fn(AgentEvent)> Drop for EndIfCrashed<F> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let sorry = "Something went wrong inside WinAssist. Try again, or start a new chat.";
+            self.0(AgentEvent::Error(sorry.into()));
+            self.0(AgentEvent::TurnDone);
+        }
+    }
 }
 
 /// State of the current overlay summon.
@@ -511,6 +530,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 let prompt = w.chat_prompt(screen);
                 let (h, s) = (history.clone(), w.sink.clone());
                 current = Some(tokio::spawn(async move {
+                    let _end = EndIfCrashed(|e| s.send(UiEvent::Agent(e)));
                     let mut h = h.lock().await;
                     match h.first_mut() {
                         Some(first) => *first = prompt,
@@ -796,6 +816,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 };
                 let (h, s) = (ov.history.clone(), w.sink.clone());
                 ov.task = Some(tokio::spawn(async move {
+                    let _end = EndIfCrashed(|e| s.overlay(OverlayEvent::Agent(e)));
                     let mut h = h.lock().await;
                     let emit = |e: AgentEvent| s.overlay(OverlayEvent::Agent(e));
                     if agent

@@ -82,6 +82,12 @@ fn screen_backend(
 fn main() -> anyhow::Result<()> {
     let data_dir = app_dir();
     init_logging(&data_dir);
+    // A windowed exe has no stderr, so crashes go to the log too.
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("crashed: {info}");
+        print(info);
+    }));
     // reqwest is built without a bundled crypto backend. We use ring because it
     // cross-compiles cleanly; see docs/DECISIONS.md (ADR-007) for the PQ trade-off.
     #[allow(deprecated)]
