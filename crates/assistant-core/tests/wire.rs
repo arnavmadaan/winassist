@@ -211,6 +211,7 @@ fn an_address_that_is_not_one_is_explained() {
 /// A key with a line break can't go in a header: an error, not a crash.
 #[tokio::test]
 async fn a_request_that_cannot_be_built_is_an_error() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let p = build_provider(ProviderSettings {
         kind: ProviderKind::Custom,
         base_url: "http://127.0.0.1:1".into(),
