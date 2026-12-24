@@ -398,13 +398,13 @@ pub(crate) async fn read_stream(
     let mut parser = sse::SseParser::default();
     while let Some(chunk) = resp.chunk().await.map_err(http)? {
         for (event, data) in parser.push(&chunk) {
-            if feed(event.as_deref(), &data).map_err(&stopped)? {
+            if feed(event.as_deref(), &data).map_err(stopped)? {
                 return Ok(None);
             }
         }
     }
     if let Some((event, data)) = parser.finish() {
-        feed(event.as_deref(), &data).map_err(&stopped)?;
+        feed(event.as_deref(), &data).map_err(stopped)?;
     }
     Ok(None)
 }
