@@ -495,6 +495,7 @@ impl Overlay {
             return false;
         }
 
+        theme::paste_menu(ui.ctx());
         let mut to_chat = false;
         let p = pal(ui);
         let whole = ui.ctx().viewport_rect();

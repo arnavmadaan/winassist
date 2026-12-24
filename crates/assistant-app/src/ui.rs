@@ -514,6 +514,7 @@ impl eframe::App for App {
             crate::theme::dress_windows(dark);
             self.dressed = Some(dark);
         }
+        crate::theme::paste_menu(&ctx);
         let bare = || egui::Frame::NONE;
         let page = crate::theme::pal(ui).bg;
         ui.painter().rect_filled(ctx.viewport_rect(), 0.0, page);
