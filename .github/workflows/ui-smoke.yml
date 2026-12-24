@@ -150,3 +150,47 @@ jobs:
           git init -q -b "$BR"
                     git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "UI screenshots for $GITHUB_SHA"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$BR"
+
+  # Using an app with the mouse, starting from the chat and from the shortcut:
+  # draws in Paint. A job of its own, so it doesn't add to the long one above.
+  mouse:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p assistant-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # CI VMs have no GPU and only OpenGL 1.1; use Mesa's software renderer next to the exe.
+      - name: Mesa llvmpipe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          foreach ($d in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+            if (Test-Path "mesa\x64\$d") { Copy-Item "mesa\x64\$d" target\release\ }
+          }
+          Get-ChildItem target\release\*.dll
+      - name: Draw in Paint
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/ui-smoke/paint.ps1
+      - name: Publish screenshots to the ui-screenshots-mouse branch
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        run: |
+          [ -d screenshots ] || exit 0
+          REF="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          if [ "$REF" = "main" ]; then BR=ui-screenshots-mouse; else BR="ui-screenshots-mouse-$(echo "$REF" | tr '/' '-')"; fi
+          mkdir /tmp/pub && cp screenshots/* /tmp/pub/ && cd /tmp/pub
+          printf '# Drawing in Paint\n\nCommit %s, run %s\n\n```\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > README.md
+          cat paint-results.txt >> README.md; printf '```\n' >> README.md
+          for f in *.png; do printf '\n## %s\n![%s](%s)\n' "$f" "$f" "$f" >> README.md; done
+          git init -q -b "$BR"
+          git add -A && git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Mouse screenshots for $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$BR"

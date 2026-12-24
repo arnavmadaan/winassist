@@ -445,9 +445,10 @@ impl ProviderKind {
     pub fn tool_images(self) -> bool {
         matches!(self, Self::DeepSeek | Self::Anthropic)
     }
-    /// Whether the default model of this provider accepts images at all.
+    /// Whether to try images (screenshots). Unknown endpoints get them too: if
+    /// the model refuses, the agent repeats the request without them.
     pub fn default_supports_images(self) -> bool {
-        !matches!(self, Self::Custom)
+        true
     }
     pub fn suggested_models(self) -> &'static [&'static str] {
         match self {

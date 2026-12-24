@@ -1,7 +1,7 @@
 # Sky overlay smoke test on a real Windows machine (GitHub Actions windows-latest).
 # Runs after run.ps1 (which writes the config pointing at the scripted model).
 #  1. screen_probe reads Notepad through UI Automation (outline + screenshot).
-#  2. Ctrl+Alt+Space over Notepad with text selected opens the overlay.
+#  2. Ctrl+Alt+W over Notepad with text selected opens the overlay.
 #  3. "Fix grammar" (clicked at its position in the overlay) returns the scripted fix; "Replace" writes it back into Notepad.
 #  4. Notepad's text is read back and compared.
 # Results go to $Out\overlay-results.txt as PASS/FAIL lines; the job fails on any FAIL.
@@ -138,7 +138,7 @@ $app = Start-Process $Exe -PassThru
 Start-Sleep -Seconds 6
 FocusNotepad
 SelectAll
-[System.Windows.Forms.SendKeys]::SendWait("^% "); Start-Sleep -Seconds 2
+[System.Windows.Forms.SendKeys]::SendWait("^%w"); Start-Sleep -Seconds 2
 Shot "11-overlay"
 $ov = OverlayRect
 Check "overlay-opens" ($null -ne $ov) "overlay window at $ov"

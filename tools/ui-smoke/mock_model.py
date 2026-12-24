@@ -1,5 +1,5 @@
 # Scripted stand-in for an OpenAI-compatible model, used only to drive the UI in screenshots.
-import json, http.server, datetime
+import json, http.server, datetime, math
 def call(name, args):
     return {"role": "assistant", "content": None, "tool_calls": [{"id": "c%d" % datetime.datetime.now().microsecond, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
 def reply(text):
@@ -14,13 +14,18 @@ def quick(content):
     if "shorter" in head:
         return "Report by tomorrow, please?"
     return "Hi! Could you send me the report by tomorrow? Thanks! (" + str(len(text)) + " chars in)"
+def drawing(msgs):
+    return "draw a" in next(str(m["content"]) for m in reversed(msgs) if m["role"] == "user").lower()
+def result(m):
+    # The JSON of a tool result; a note about an attached picture may follow it.
+    return json.JSONDecoder().raw_decode(m["content"])[0]
 def control(msgs):
     # A chat task that may operate apps (from a paired phone): a fixed plan per
     # request, one step per call. None = not one of these requests.
     i = max(n for n, m in enumerate(msgs) if m["role"] == "user")
     asked = str(msgs[i]["content"]).split("\nUser: ")[-1].split("\n", 1)[-1].lower()
     done = [c["function"]["name"] for m in msgs[i:] for c in (m.get("tool_calls") or [])]
-    last = json.loads(msgs[-1]["content"]) if msgs[-1]["role"] == "tool" else {}
+    last = result(msgs[-1]) if msgs[-1]["role"] == "tool" else {}
     if "error" in last:
         return reply("I didn't do that: " + last["error"])
     def ref(*want):
@@ -42,6 +47,27 @@ def control(msgs):
     elif "close the window" in asked:
         plan = [("ui_keys", lambda: {"combo": "Alt+F4"})]
         end = "Closed it."
+    elif "draw a rectangle" in asked:
+        # Aims with refs and percent: also works for a model that can't see.
+        def canvas():
+            areas = [(int(p[-1].split("x")[0]) * int(p[-1].split("x")[1]), p[0])
+                     for p in (l.split() for l in last.get("outline", "").splitlines()) if "open" in p and "area" in p]
+            box = {"points": [{"x": 25, "y": 30}, {"x": 60, "y": 70}]}
+            return dict(box, ref=max(areas)[1]) if areas else dict(box, units="percent")
+        shape = lambda: {"ref": (last.get("results", "e0").split() or ["e0"])[0]}
+        plan = [("app_open", lambda: {"target": "mspaint"}), ("window_wait", lambda: {"text": "paint"}),
+                ("screen_find", lambda: {"text": "Rectangle"}), ("ui_click", shape),
+                ("screen_snapshot", lambda: {}), ("input_drag", canvas)]
+        end = "I drew a rectangle in Paint."
+    elif "draw a wave" in asked:
+        # Aims at a screenshot, with a path of many points.
+        def wave():
+            w, h = last["width"], last["height"]
+            return {"points": [{"x": int(w * (0.2 + 0.4 * i / 40)), "y": int(h * (0.62 + 0.08 * math.sin(i / 3)))} for i in range(41)]}
+        plan = [("window_wait", lambda: {"text": "paint"}), ("screen_find", lambda: {"text": "Pencil"}),
+                ("ui_click", lambda: {"ref": (last.get("results", "e0").split() or ["e0"])[0]}),
+                ("screen_screenshot", lambda: {"marks": False}), ("input_drag", wave)]
+        end = "I drew a wave in Paint."
     else:
         return None
     if len(done) == len(plan):
@@ -51,9 +77,11 @@ def control(msgs):
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        msgs = body["messages"]; last = msgs[-1]
+        # Pictures arrive in a message of their own, right after the tool result.
+        msgs = [m for m in body["messages"] if "[Screenshot from tool call" not in str(m.get("content"))]
+        last = msgs[-1]
         first = msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else ""
-        steps = control(msgs) if "You can operate the apps" in first and body.get("tools") else None
+        steps = control(msgs) if ("You can operate the apps" in first or drawing(msgs)) and body.get("tools") else None
         if steps:
             msg = steps
         elif "<text app=" in str(last.get("content")) and not body.get("tools"):
@@ -64,7 +92,7 @@ class H(http.server.BaseHTTPRequestHandler):
             msg = reply(json.dumps({"mode": "act"} if act else {"mode": "answer", "text": "This asks for the report by tomorrow."}))
         elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] == "screen_snapshot":
             # Overlay agent: find the Dark mode toggle in the outline and flip it.
-            outline = json.loads(last["content"]).get("outline", "")
+            outline = result(last).get("outline", "")
             asked = next(m["content"] for m in reversed(msgs) if m["role"] == "user").lower()
             label = "Delete all" if "clear" in asked else "Dark mode"
             ref = next((l.split()[0] for l in outline.splitlines() if label in l), None)
@@ -75,13 +103,13 @@ class H(http.server.BaseHTTPRequestHandler):
             else:
                 msg = call("ui_toggle", {"ref": ref, "on": True})
         elif last["role"] == "tool" and msgs[-2]["tool_calls"][0]["function"]["name"] in ("ui_toggle", "ui_click"):
-            r = json.loads(last["content"])
+            r = result(last)
             msg = reply("I didn't do that: " + r["error"]) if "error" in r else reply("Dark mode is on now.")
         elif last["role"] == "user" and "on-screen overlay" in first and "<screen " in str(last.get("content")) and ("dark" in str(last["content"]).lower() or "clear" in str(last["content"]).lower()):
             msg = call("screen_snapshot", {})
         elif last["role"] == "tool":
             prev_call = msgs[-2]["tool_calls"][0]["function"]["name"]
-            r = json.loads(last["content"])
+            r = result(last)
             if "error" in r:
                 msg = reply("I didn't do that: " + r["error"])
             elif prev_call == "process_list":

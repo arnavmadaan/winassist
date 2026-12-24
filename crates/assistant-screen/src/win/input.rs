@@ -1,7 +1,7 @@
 //! Synthetic keyboard and mouse input (`SendInput`).
 
 use crate::keys::{Key, KeyCombo};
-use assistant_core::screen::{MouseButton, ScreenError, ScreenResult};
+use assistant_core::screen::{HoldKey, MouseButton, ScreenError, ScreenResult};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -10,6 +10,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn send(inputs: &[INPUT]) -> ScreenResult<()> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
     let n = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
     if n as usize != inputs.len() {
         return Err(ScreenError::Failed(
@@ -237,15 +240,41 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, x: i32, y: i32, data: i32) -> INPUT {
     }
 }
 
-pub fn click(x: i32, y: i32, button: MouseButton, double: bool) -> ScreenResult<()> {
+fn at(x: i32, y: i32) -> INPUT {
     let (ax, ay) = abs(x, y);
-    let mv = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    let (down, up) = match button {
+    let flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    mouse(flags, ax, ay, 0)
+}
+
+fn button_flags(button: MouseButton) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    match button {
         MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
         MouseButton::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         MouseButton::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    }
+}
+
+/// Run `f` with keys held down, and always let go of them.
+pub fn holding(keys: &[HoldKey], f: impl FnOnce() -> ScreenResult<()>) -> ScreenResult<()> {
+    let vk = |k: &HoldKey| match k {
+        HoldKey::Ctrl => VK_CONTROL,
+        HoldKey::Shift => VK_SHIFT,
+        HoldKey::Alt => VK_MENU,
     };
-    send(&[mouse(mv, ax, ay, 0)])?;
+    let down: Vec<INPUT> = keys.iter().map(|k| key(vk(k), false)).collect();
+    let up: Vec<INPUT> = keys.iter().rev().map(|k| key(vk(k), true)).collect();
+    let done = send(&down).and_then(|()| f());
+    send(&up).and(done)
+}
+
+/// Move the pointer without pressing.
+pub fn hover(x: i32, y: i32) -> ScreenResult<()> {
+    send(&[at(x, y)])
+}
+
+pub fn click(x: i32, y: i32, button: MouseButton, double: bool) -> ScreenResult<()> {
+    let (down, up) = button_flags(button);
+    send(&[at(x, y)])?;
     std::thread::sleep(Duration::from_millis(30));
     let times = if double { 2 } else { 1 };
     for _ in 0..times {
@@ -255,28 +284,50 @@ pub fn click(x: i32, y: i32, button: MouseButton, double: bool) -> ScreenResult<
     Ok(())
 }
 
-/// Press at one point, move to another in steps and release. The steps are
-/// spaced out because apps ignore a drag that happens within one frame.
+/// Press at one point, move to another in steps and release.
 pub fn drag(from: (i32, i32), to: (i32, i32)) -> ScreenResult<()> {
-    const STEPS: i32 = 16;
-    let mv = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    let at = |x: i32, y: i32| {
-        let (ax, ay) = abs(x, y);
-        mouse(mv, ax, ay, 0)
+    drag_path(&[from, to], MouseButton::Left, None)
+}
+
+/// Press at the first point, move through the others and release at the last.
+/// The steps are spaced out because apps ignore a drag that happens within one
+/// frame, and drawing apps join far-apart points with straight lines.
+pub fn drag_path(
+    points: &[(i32, i32)],
+    button: MouseButton,
+    stop: Option<&AtomicBool>,
+) -> ScreenResult<()> {
+    let (down, up) = button_flags(button);
+    let Some(&start) = points.first() else {
+        return Ok(());
     };
-    send(&[at(from.0, from.1)])?;
+    send(&[at(start.0, start.1)])?;
+    std::thread::sleep(Duration::from_millis(40));
+    send(&[mouse(down, 0, 0, 0)])?;
     std::thread::sleep(Duration::from_millis(30));
-    send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)])?;
-    let moved = (1..=STEPS).try_for_each(|i| {
-        std::thread::sleep(Duration::from_millis(12));
-        send(&[at(
-            from.0 + (to.0 - from.0) * i / STEPS,
-            from.1 + (to.1 - from.1) * i / STEPS,
-        )])
+    let straight = points.len() == 2;
+    let moved = points.windows(2).try_for_each(|p| {
+        let (a, b) = (p[0], p[1]);
+        let far = (b.0 - a.0).abs().max((b.1 - a.1).abs());
+        let steps = if straight {
+            16
+        } else {
+            (far / 12).clamp(1, 16)
+        };
+        (1..=steps).try_for_each(|i| {
+            if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
+                return Err(ScreenError::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(12));
+            send(&[at(
+                a.0 + (b.0 - a.0) * i / steps,
+                a.1 + (b.1 - a.1) * i / steps,
+            )])
+        })
     });
     std::thread::sleep(Duration::from_millis(40));
     // Always let go of the button, even if a move failed.
-    send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)]).and(moved)
+    send(&[mouse(up, 0, 0, 0)]).and(moved)
 }
 
 /// Tap the Windows key (opens Start).
@@ -286,14 +337,5 @@ pub fn win_key() -> ScreenResult<()> {
 
 /// Mouse wheel at a point; positive `notches` scroll down.
 pub fn wheel(x: i32, y: i32, notches: i32) -> ScreenResult<()> {
-    let (ax, ay) = abs(x, y);
-    send(&[
-        mouse(
-            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            ax,
-            ay,
-            0,
-        ),
-        mouse(MOUSEEVENTF_WHEEL, 0, 0, -notches * 120),
-    ])
+    send(&[at(x, y), mouse(MOUSEEVENTF_WHEEL, 0, 0, -notches * 120)])
 }

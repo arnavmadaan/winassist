@@ -5,7 +5,7 @@
 //! unambiguously *stale* (never silently pointing at a different element),
 //! and the model is told to take a new snapshot.
 
-use assistant_core::screen::{NodeRef, ScreenError, UiNode};
+use assistant_core::screen::{ControlKind, NodeRef, Rect, ScreenError, UiNode};
 
 #[derive(Debug, Clone)]
 pub struct RefEntry {
@@ -90,23 +90,50 @@ pub fn wants_ref(n: &UiNode) -> bool {
     !n.kind.is_container() || n.patterns.invoke || n.patterns.toggle || n.patterns.value
 }
 
+/// A big empty area you point at instead of reading: a drawing canvas, a map, a
+/// game. It has no children and often no name, so nothing else gives it away.
+pub fn is_surface(n: &UiNode, window: Rect) -> bool {
+    let area = |r: Rect| r.w.max(0) as i64 * r.h.max(0) as i64;
+    (n.kind.is_container() || matches!(n.kind, ControlKind::Image | ControlKind::Document))
+        && n.children.is_empty()
+        && !n.offscreen
+        && !window.is_empty()
+        && area(n.rect.intersect(&window)) * 100 >= area(window) * 15
+}
+
 /// Assign refs to every node of a fresh snapshot tree in document order.
 pub fn assign_tree(table: &mut RefTable, root: &mut UiNode, hwnd: u64) {
-    fn go(t: &mut RefTable, n: &mut UiNode, hwnd: u64) {
-        if wants_ref(n) {
+    fn go(t: &mut RefTable, n: &mut UiNode, hwnd: u64, window: Rect) {
+        if wants_ref(n) || is_surface(n, window) {
             t.assign(n, hwnd);
         }
         for c in &mut n.children {
-            go(t, c, hwnd);
+            go(t, c, hwnd, window);
         }
     }
-    go(table, root, hwnd)
+    let window = root.rect;
+    go(table, root, hwnd, window)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use assistant_core::screen::ControlKind;
+
+    #[test]
+    fn a_canvas_gets_a_ref() {
+        let mut root = UiNode::new(ControlKind::Window, "Untitled - Paint");
+        root.rect = Rect::new(0, 0, 1000, 800);
+        let mut canvas = UiNode::new(ControlKind::Pane, "");
+        canvas.rect = Rect::new(10, 150, 900, 600);
+        let mut small = canvas.clone();
+        small.rect = Rect::new(0, 0, 200, 100);
+        root.children = vec![canvas, small];
+        let mut t = RefTable::new();
+        t.begin();
+        assign_tree(&mut t, &mut root, 1);
+        assert_eq!(root.children[0].node_ref, Some(NodeRef::new(1)));
+        assert_eq!(root.children[1].node_ref, None);
+    }
 
     #[test]
     fn generations_make_old_refs_stale() {

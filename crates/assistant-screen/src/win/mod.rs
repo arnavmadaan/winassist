@@ -348,9 +348,14 @@ impl ScreenBackend for WinBackend {
             return Err(ScreenError::Stopped);
         }
         let w = self.checked(h).await?;
-        if let InputEvent::Click { x, y, .. } | InputEvent::Scroll { x, y, .. } = &ev
-            && !w.rect.contains(*x, *y)
-        {
+        let points: Vec<(i32, i32)> = match &ev {
+            InputEvent::Click { x, y, .. }
+            | InputEvent::Move { x, y }
+            | InputEvent::Scroll { x, y, .. } => vec![(*x, *y)],
+            InputEvent::Drag { points, .. } => points.clone(),
+            InputEvent::Type { .. } | InputEvent::Keys { .. } => vec![],
+        };
+        if points.iter().any(|(x, y)| !w.rect.contains(*x, *y)) {
             return Err(ScreenError::Failed(
                 "that point is outside the target window".into(),
             ));
@@ -360,13 +365,24 @@ impl ScreenBackend for WinBackend {
         blocking(move || {
             foreground::verify_foreground(&w)?;
             input::release_modifiers(Duration::from_millis(300));
+            let _aside = (!points.is_empty()).then(foreground::StepAside::start);
+            if let Some((x, y)) = points.first() {
+                foreground::verify_point(&w, *x, *y)?;
+            }
             match ev {
                 InputEvent::Click {
                     x,
                     y,
                     button,
                     double,
-                } => input::click(x, y, button, double),
+                    hold,
+                } => input::holding(&hold, || input::click(x, y, button, double)),
+                InputEvent::Move { x, y } => input::hover(x, y),
+                InputEvent::Drag {
+                    points,
+                    button,
+                    hold,
+                } => input::holding(&hold, || input::drag_path(&points, button, Some(&stop))),
                 InputEvent::Type { text } => input::type_text(&text, Some(&stop)),
                 InputEvent::Keys { combo } => {
                     let c = crate::keys::KeyCombo::parse(&combo).map_err(ScreenError::Failed)?;
@@ -376,6 +392,17 @@ impl ScreenBackend for WinBackend {
             }
         })
         .await
+    }
+
+    async fn element_at(&self, h: u64, x: i32, y: i32) -> ScreenResult<Option<UiNode>> {
+        let w = self.checked(h).await?;
+        self.front(&w).await?;
+        self.uia
+            .call(T_FAST, move |st| {
+                let _aside = foreground::StepAside::start();
+                Ok(st.element_at(x, y))
+            })
+            .await
     }
 
     async fn focus_window(&self, h: u64) -> ScreenResult<()> {

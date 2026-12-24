@@ -347,6 +347,71 @@ pub fn verify_foreground(target: &TargetWindow) -> ScreenResult<()> {
     Err(ScreenError::WrongWindow(name))
 }
 
+/// WinAssist's own always-on-top windows (the pop-up) lie over the app they are
+/// about. While this guard lives, the mouse goes through them.
+pub struct StepAside(Vec<(HWND, i32)>);
+
+impl StepAside {
+    pub fn start() -> Self {
+        unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+            let v = unsafe { &mut *(l.0 as *mut Vec<(HWND, i32)>) };
+            unsafe {
+                let ex = GetWindowLongW(h, GWL_EXSTYLE);
+                let bits = ex as u32;
+                if is_own(h)
+                    && IsWindowVisible(h).as_bool()
+                    && bits & WS_EX_TOPMOST.0 != 0
+                    && bits & WS_EX_TRANSPARENT.0 == 0
+                {
+                    v.push((h, ex));
+                }
+            }
+            BOOL(1)
+        }
+        let mut v: Vec<(HWND, i32)> = vec![];
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&raw mut v as isize));
+            for (h, ex) in &v {
+                let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as i32;
+                SetWindowLongW(*h, GWL_EXSTYLE, ex | through);
+                let _ = SetLayeredWindowAttributes(
+                    *h,
+                    windows::Win32::Foundation::COLORREF(0),
+                    255,
+                    LWA_ALPHA,
+                );
+            }
+        }
+        Self(v)
+    }
+}
+
+impl Drop for StepAside {
+    fn drop(&mut self) {
+        for (h, ex) in &self.0 {
+            unsafe { SetWindowLongW(*h, GWL_EXSTYLE, *ex) };
+        }
+    }
+}
+
+/// A click at this point must land in the target, not in a window lying over it.
+pub fn verify_point(target: &TargetWindow, x: i32, y: i32) -> ScreenResult<()> {
+    let hit = unsafe {
+        let h = WindowFromPoint(windows::Win32::Foundation::POINT { x, y });
+        GetAncestor(h, GA_ROOT)
+    };
+    let pid = pid_of(hit).0;
+    if raw(hit) == target.hwnd || pid == target.pid || pid == pid_of(hwnd(target.hwnd)).0 {
+        return Ok(());
+    }
+    let name = window_info(hit)
+        .map(|w| w.process_name)
+        .unwrap_or_else(|_| "something else".into());
+    Err(ScreenError::Failed(format!(
+        "a window of {name} covers that point; move or close it, or choose another point"
+    )))
+}
+
 /// Caret rectangle of the foreground thread, in screen coordinates.
 pub fn caret_rect(h: HWND) -> Option<Rect> {
     let (_, tid) = pid_of(h);

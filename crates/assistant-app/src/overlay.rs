@@ -30,7 +30,10 @@ const WIDTH: f32 = 560.0;
 /// Tall enough for an answer. With nothing to show yet the window is only as
 /// tall as its controls.
 const HEIGHT: f32 = 500.0;
-/// First guess for that; measured once drawn.
+/// In the corner, after a task started using apps: room for the last steps and
+/// a short answer.
+const ASIDE_HEIGHT: f32 = 320.0;
+/// First guess for the idle height; measured once drawn.
 const IDLE_HEIGHT: f32 = 240.0;
 /// Height of a row of blocks.
 const ROW: f32 = 45.0;
@@ -92,6 +95,10 @@ pub struct Overlay {
     /// actions without asking. Never covers Dangerous actions or screenshots.
     allow_task: bool,
     pos: Option<egui::Pos2>,
+    /// The task has started using apps, so this should be in the corner.
+    using_apps: bool,
+    /// It is.
+    aside: bool,
     /// Bottom edge to keep when the window sits above the text, not below it.
     bottom: Option<f32>,
     height: f32,
@@ -123,6 +130,8 @@ impl Overlay {
             turn_open: false,
             allow_task: false,
             pos: None,
+            using_apps: false,
+            aside: false,
             bottom: None,
             height: IDLE_HEIGHT,
             resizes: 0,
@@ -170,6 +179,8 @@ impl Overlay {
         self.result = None;
         self.replaced = false;
         self.pos = None;
+        self.using_apps = false;
+        self.aside = false;
         self.bottom = None;
         self.height = IDLE_HEIGHT;
         self.had_focus = false;
@@ -240,6 +251,25 @@ impl Overlay {
             let _ = ppp;
             None
         }
+    }
+
+    /// Get out of the way of a task: to the bottom right of the same screen.
+    /// It stays there with the answer, growing upwards.
+    fn step_aside(&mut self, ppp: f32) {
+        self.aside = true;
+        #[cfg(windows)]
+        {
+            let (x, y) = self
+                .pos
+                .map_or((0, 0), |p| ((p.x * ppp) as i32 + 1, (p.y * ppp) as i32 + 1));
+            let wa = assistant_screen::win::foreground::work_area_at(x, y);
+            let right = wa.right() as f32 / ppp - WIDTH - 12.0;
+            let bottom = wa.bottom() as f32 / ppp - 12.0;
+            self.pos = Some(egui::pos2(right, bottom - self.height));
+            self.bottom = Some(bottom);
+        }
+        #[cfg(not(windows))]
+        let _ = ppp;
     }
 
     pub fn on_event(&mut self, e: OverlayEvent) {
@@ -330,11 +360,16 @@ impl Overlay {
                 Some(OItem::Assistant(s)) if was_live => *s = t,
                 _ => self.items.push(OItem::Assistant(t)),
             },
-            AgentEvent::ToolStarted { id, summary, .. } => self.items.push(OItem::Tool {
-                id,
-                summary,
-                status: Status::Running,
-            }),
+            AgentEvent::ToolStarted {
+                id, name, summary, ..
+            } => {
+                self.using_apps |= uses_app(&name);
+                self.items.push(OItem::Tool {
+                    id,
+                    summary,
+                    status: Status::Running,
+                })
+            }
             AgentEvent::ToolFinished { id, ok, output } => self.set_tool(
                 &id,
                 if ok {
@@ -410,6 +445,9 @@ impl Overlay {
         if !self.open {
             return false;
         }
+        if self.using_apps && !self.aside {
+            self.step_aside(ctx.pixels_per_point());
+        }
         let mut builder = ViewportBuilder::default()
             .with_title("WinAssist")
             .with_decorations(false)
@@ -460,7 +498,11 @@ impl Overlay {
                 i.viewport().focused,
             )
         });
-        if focused == Some(true) {
+        // A task moves the focus to the app it uses. That isn't someone clicking
+        // elsewhere, so the answer stays until they have been here again.
+        if self.busy {
+            self.had_focus = false;
+        } else if focused == Some(true) {
             self.had_focus = true;
         }
         if close_req {
@@ -515,8 +557,11 @@ impl Overlay {
                     {
                         padded(ui, |ui| v.problem(ui, Target::Overlay));
                     }
-                    self.about_row(ui);
-                    self.quick_actions(ui, cmd);
+                    // In the corner there is only room for the answer.
+                    if !self.aside {
+                        self.about_row(ui);
+                        self.quick_actions(ui, cmd);
+                    }
                 }
                 ui.min_rect().height()
             });
@@ -549,6 +594,8 @@ impl Overlay {
             && !self.busy;
         let want = if quiet {
             (top.inner + foot.inner).ceil()
+        } else if self.aside && self.confirms.is_empty() {
+            ASIDE_HEIGHT
         } else {
             HEIGHT
         };
@@ -892,7 +939,7 @@ impl Overlay {
         );
         if self.busy && !self.live && !waiting && self.confirms.is_empty() {
             ui.add_space(4.0);
-            theme::step_row(ui, "Working. Esc stops it.", Step::Running, None);
+            theme::step_row(ui, "Working", Step::Running, None);
         }
         if let Some(l) = line {
             l.end(ui);
@@ -1026,6 +1073,13 @@ fn shorten(s: &str, max: usize) -> String {
     }
     let cut: String = s.chars().take(max - 1).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// Tools that act in a window, which the pop-up would cover.
+fn uses_app(tool: &str) -> bool {
+    ["ui_", "input_", "window_wait", "window_focus"]
+        .iter()
+        .any(|p| tool.starts_with(p))
 }
 
 /// Which approvals "Allow for this task" may answer: Normal-risk actions only.

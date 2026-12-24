@@ -14,7 +14,9 @@ use assistant_core::tools::ToolContext;
 use assistant_core::{Agent, AgentEvent, Confirmer, ToolRegistry};
 use assistant_remote::hub::Hub;
 use assistant_remote::protocol::{PHONE_TOOLS, PcMsg};
-use assistant_screen::prompt::{CONTROL_ADDENDUM, Chips, OVERLAY_ADDENDUM, context_block};
+use assistant_screen::prompt::{
+    CONTROL_ADDENDUM, Chips, NO_CONTROL_ADDENDUM, OVERLAY_ADDENDUM, context_block,
+};
 use assistant_screen::quick::{self, QuickAction};
 use assistant_tools::alarms::Alarm;
 use async_trait::async_trait;
@@ -364,6 +366,8 @@ pub struct Worker {
     pub screen: Option<Arc<dyn ScreenBackend>>,
     /// Shared with the backend: set by Esc / the stop hotkey.
     pub stop: Arc<AtomicBool>,
+    /// The model in use refused a picture.
+    pub no_images: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -371,6 +375,8 @@ impl Worker {
         let base = system_prompt(&user_name(), &self.cfg.allowed_roots);
         Message::system(if control {
             format!("{base}{CONTROL_ADDENDUM}")
+        } else if self.screen.is_some() {
+            format!("{base}{NO_CONTROL_ADDENDUM}")
         } else {
             base
         })
@@ -404,6 +410,7 @@ impl Worker {
         let mut s = ScreenSession::new(target, self.cfg.overlay.pixel_actions, self.stop.clone());
         s.screenshots_disabled = !self.cfg.overlay.allow_screenshots;
         s.blocked_apps = self.cfg.overlay.blocked_apps.clone();
+        s.no_images = self.no_images.clone();
         s
     }
 
@@ -487,6 +494,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }
                 if let Some(s) = &chat_session {
                     s.begin_task();
+                    s.set_selection(None);
                 }
                 w.stop.store(false, Ordering::SeqCst);
                 let ctx = w.tool_ctx(chat_session.clone().filter(|_| screen), screen);
@@ -510,8 +518,12 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     }
                     #[cfg(windows)]
                     let _awake = screen.then(assistant_screen::win::KeepAwake::start);
+                    // At the PC the model looks when it needs to; not every
+                    // message should send along what is in the app behind.
                     let context_block = match (&agent.ctx.screen, &agent.ctx.session) {
-                        (Some(b), Some(session)) => front_app_block(b.as_ref(), session).await,
+                        (Some(b), Some(session)) if from_phone => {
+                            front_app_block(b.as_ref(), session).await
+                        }
                         _ => None,
                     };
                     let turn = TurnContext {
@@ -631,6 +643,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
             Command::UpdateConfig(c) => {
                 // The next turn builds its system prompt from these settings.
                 w.cfg = *c;
+                w.no_images = Arc::default();
                 chat_session = None;
             }
 
@@ -652,7 +665,12 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     });
                     continue;
                 };
-                let window = match screen.window(hwnd).await {
+                // Opened over WinAssist itself: the app behind it is meant.
+                let window = match hwnd {
+                    0 => screen.foreground().await,
+                    h => screen.window(h).await,
+                };
+                let window = match window {
                     Ok(win) => win,
                     Err(e) => {
                         w.sink.overlay(OverlayEvent::ContextFailed {
@@ -684,6 +702,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     clipboard_fallback: w.cfg.overlay.clipboard_fallback,
                     ..Default::default()
                 };
+                let hwnd = window.hwnd;
                 match screen.capture_context(hwnd, opts).await {
                     Ok(mut b) => {
                         if w.cfg.overlay.auto_attach_window
@@ -769,7 +788,7 @@ pub async fn run(mut w: Worker, mut rx: mpsc::UnboundedReceiver<Command>) {
                     w.cfg.policy.clone(),
                     w.tool_ctx(Some(session), true),
                 );
-                agent.max_steps = 24;
+                agent.max_steps = 40;
                 agent.tool_filter = Some(w.filter(true));
                 let turn = TurnContext {
                     context_block: ov.bundle.as_ref().and_then(|b| context_block(b, chips)),

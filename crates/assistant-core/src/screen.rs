@@ -699,7 +699,16 @@ pub enum MouseButton {
     Middle,
 }
 
-/// Raw input, in physical screen coordinates. Only used by the pixel fallback.
+/// A key held down during a mouse action (Shift+drag, Ctrl+click).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldKey {
+    Ctrl,
+    Shift,
+    Alt,
+}
+
+/// Raw input, in physical screen coordinates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputEvent {
@@ -708,6 +717,18 @@ pub enum InputEvent {
         y: i32,
         button: MouseButton,
         double: bool,
+        hold: Vec<HoldKey>,
+    },
+    /// Move the pointer without pressing (hover).
+    Move {
+        x: i32,
+        y: i32,
+    },
+    /// Press at the first point, move through the others, release at the last.
+    Drag {
+        points: Vec<(i32, i32)>,
+        button: MouseButton,
+        hold: Vec<HoldKey>,
     },
     Type {
         text: String,
@@ -787,7 +808,10 @@ pub trait ScreenBackend: Send + Sync {
     async fn copy_text(&self, text: &str) -> ScreenResult<()>;
     /// Capture the window's pixels.
     async fn capture(&self, hwnd: u64) -> ScreenResult<RawCapture>;
-    /// Synthetic mouse/keyboard input aimed at `hwnd` (pixel fallback).
+    /// The control under a screen point of `hwnd` (the button, not the icon in
+    /// it), to tell what a raw click would press. `None`: nothing known there.
+    async fn element_at(&self, hwnd: u64, x: i32, y: i32) -> ScreenResult<Option<UiNode>>;
+    /// Synthetic mouse/keyboard input aimed at `hwnd`.
     async fn input(&self, hwnd: u64, ev: InputEvent) -> ScreenResult<()>;
     async fn focus_window(&self, hwnd: u64) -> ScreenResult<()>;
     /// Draw a click-through border around `rect` for `ms` milliseconds.
@@ -803,10 +827,11 @@ pub trait ScreenBackend: Send + Sync {
 pub enum PixelPolicy {
     /// Pixel actions are never offered.
     Off,
-    /// Every pixel action asks (default).
-    #[default]
+    /// Every pixel action asks.
     AskEach,
-    /// The first pixel action of a task asks; the rest of the task doesn't.
+    /// The first pixel action in each app asks once per task (default). Clicks
+    /// on consequential controls still go through `ui_click`, which asks.
+    #[default]
     AskOnce,
 }
 
@@ -817,7 +842,10 @@ pub struct ScreenSession {
     /// The user attached a screenshot chip or allowed one for this session.
     screenshot_allowed: AtomicBool,
     pub pixel_policy: PixelPolicy,
-    pixel_approved: AtomicBool,
+    /// Apps (process names) where this task may use raw input.
+    pixel_approved: Mutex<Vec<String>>,
+    /// The model turned out not to accept images; don't send any more.
+    pub no_images: Arc<AtomicBool>,
     /// Set by Esc / Ctrl+Alt+Esc; backends check it between input events.
     pub stop: Arc<AtomicBool>,
     last_screenshot: Mutex<Option<Screenshot>>,
@@ -859,15 +887,17 @@ impl ScreenSession {
     pub fn allow_screenshots(&self) {
         self.screenshot_allowed.store(true, Ordering::SeqCst)
     }
-    pub fn pixel_approved(&self) -> bool {
-        self.pixel_approved.load(Ordering::SeqCst)
+    pub fn pixel_approved(&self, app: &str) -> bool {
+        self.pixel_approved.lock().unwrap().iter().any(|a| a == app)
     }
-    pub fn approve_pixels(&self) {
-        self.pixel_approved.store(true, Ordering::SeqCst)
+    pub fn approve_pixels(&self, app: &str) {
+        if !self.pixel_approved(app) {
+            self.pixel_approved.lock().unwrap().push(app.into());
+        }
     }
     /// A new task starts: an "ask once per task" approval no longer counts.
     pub fn begin_task(&self) {
-        self.pixel_approved.store(false, Ordering::SeqCst)
+        self.pixel_approved.lock().unwrap().clear()
     }
     /// Is this window's app on the blocked list?
     pub fn is_blocked(&self, w: &TargetWindow) -> bool {

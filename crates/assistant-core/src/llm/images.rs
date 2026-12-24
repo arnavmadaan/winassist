@@ -78,6 +78,17 @@ pub fn hoist_tool_images(messages: Vec<Message>) -> Vec<Message> {
     out
 }
 
+/// Replace every image with a note. True if there was one.
+pub fn strip(history: &mut [Message]) -> bool {
+    let mut any = false;
+    for m in history.iter_mut().filter(|m| !m.images.is_empty()) {
+        m.images.clear();
+        append_note(&mut m.content, NO_VISION_NOTE);
+        any = true;
+    }
+    any
+}
+
 /// Keep only the newest `keep_images` images and the newest `keep_bulky`
 /// prunable tool results (snapshots) in full; older ones are replaced by notes.
 /// Returns how many items were pruned.

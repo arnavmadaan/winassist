@@ -287,6 +287,11 @@ impl App {
                     }
                 }
             }
+            if let Some(e) = &self.hotkey_error
+                && d.status == "Settings saved."
+            {
+                d.status = format!("Settings saved, but {e}");
+            }
             theme::apply(ctx, cfg.appearance);
             self.cfg = cfg.clone();
             let _ = self.cmd.send(Command::UpdateConfig(Box::new(cfg)));
@@ -338,6 +343,27 @@ impl App {
                 "Before every change",
                 "Anything that changes the PC, even small settings.",
             );
+        });
+        theme::group(ui, "Using other apps", |ui| {
+            let o = &mut d.cfg.overlay;
+            theme::switch(
+                ui,
+                &mut o.screen_tools_in_chat,
+                "Use my apps",
+                "When you ask in this window, WinAssist may click, draw and type in other apps.",
+            );
+            theme::loose(ui, |ui| {
+                theme::field(ui, "Ask before using the mouse and keyboard");
+                theme::segmented(
+                    ui,
+                    &mut o.pixel_actions,
+                    &[
+                        (PixelPolicy::AskOnce, "Once per task"),
+                        (PixelPolicy::AskEach, "Every time"),
+                        (PixelPolicy::Off, "Never use them"),
+                    ],
+                );
+            });
         });
         folders(ui, d);
         theme::more(ui, "What it can do", pal(ui).accent, |ui| {
@@ -428,7 +454,7 @@ impl App {
                 ui,
                 &mut o.enabled,
                 "Turn on the pop-up",
-                "Press the shortcut in any app and ask about what's on screen.",
+                "Press the shortcut in any app and type what you want done.",
             );
             theme::loose(ui, |ui| {
                 ui.columns(2, |c| {
@@ -438,7 +464,7 @@ impl App {
                     theme::typed(&mut c[1], theme::text_box(&mut o.stop_hotkey));
                 });
                 if let Some(e) = &self.hotkey_error {
-                    theme::message(ui, pal(ui).danger, &format!("Hotkey problem: {e}"));
+                    theme::message(ui, pal(ui).danger, e);
                 }
             });
         });
@@ -472,28 +498,10 @@ impl App {
             );
             theme::switch(
                 ui,
-                &mut o.screen_tools_in_chat,
-                "Operate apps from the main chat too",
-                "",
-            );
-            theme::switch(
-                ui,
                 &mut o.think_harder,
                 "Think harder",
                 "Better at long screen tasks, but slower.",
             );
-            theme::loose(ui, |ui| {
-                theme::field(ui, "Raw mouse and keyboard");
-                theme::segmented(
-                    ui,
-                    &mut o.pixel_actions,
-                    &[
-                        (PixelPolicy::AskEach, "Ask every time"),
-                        (PixelPolicy::AskOnce, "Once per task"),
-                        (PixelPolicy::Off, "Off"),
-                    ],
-                );
-            });
             ui.add_space(16.0);
             theme::group(ui, "Private apps", |ui| {
                 theme::loose(ui, |ui| {

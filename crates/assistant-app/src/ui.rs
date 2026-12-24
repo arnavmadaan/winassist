@@ -204,8 +204,12 @@ impl App {
     }
 
     fn open_settings(&mut self) {
+        self.open_settings_at(settings::Tab::default())
+    }
+
+    fn open_settings_at(&mut self, tab: settings::Tab) {
         self.settings = Some(SettingsDraft {
-            tab: settings::Tab::default(),
+            tab,
             cfg: self.cfg.clone(),
             key_input: String::new(),
             voice_key: String::new(),
@@ -364,6 +368,14 @@ impl App {
         if send && fresh {
             self.send();
         }
+    }
+
+    /// Does the shortcut that opens the pop-up work?
+    fn summons(&self) -> bool {
+        #[cfg(windows)]
+        return self.hotkeys.as_ref().is_some_and(|h| h.summons());
+        #[cfg(not(windows))]
+        self.cfg.overlay.enabled
     }
 
     fn voice_on(&self) -> bool {

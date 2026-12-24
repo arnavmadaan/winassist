@@ -210,6 +210,7 @@ fn main() -> anyhow::Result<()> {
                     sink,
                     screen,
                     stop,
+                    no_images: Arc::default(),
                 },
                 cmd_rx,
             ));

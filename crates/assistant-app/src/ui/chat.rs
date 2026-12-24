@@ -11,7 +11,7 @@ pub(super) const HEAD: f32 = 46.0;
 /// Things to try, shown in an empty chat. Clicking one sends it.
 const IDEAS: [&str; 4] = [
     "What's using the most memory?",
-    "Switch to dark mode",
+    "Draw a rectangle in Paint",
     "Remind me in 20 minutes to stretch",
     "Find the PDFs in my Downloads",
 ];
@@ -149,14 +149,23 @@ impl App {
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
                     ui.add_space(10.0);
                     let mut tip = String::new();
-                    if self.cfg.overlay.enabled {
-                        tip = format!("{} brings me up in any app.", self.cfg.overlay.hotkey);
+                    if self.cfg.overlay.enabled && self.summons() {
+                        let keys = &self.cfg.overlay.hotkey;
+                        tip = format!("Press {keys} in any app and type what you want.");
                     }
                     if self.voice_on() && !self.cfg.voice.hotkey.is_empty() {
                         tip += &format!(" {} lets you say it.", self.cfg.voice.hotkey);
                     }
                     if !tip.is_empty() {
                         theme::note(ui, tip.trim());
+                    }
+                    if let Some(e) = self.hotkey_error.clone() {
+                        ui.add_space(8.0);
+                        theme::alert(ui, &e);
+                        ui.add_space(6.0);
+                        if theme::button(ui, "Choose another shortcut", Kind::Secondary).clicked() {
+                            self.open_settings_at(settings::Tab::PopUp);
+                        }
                     }
                     ui.add_space(14.0);
                     ui.spacing_mut().item_spacing.y = -WALL;

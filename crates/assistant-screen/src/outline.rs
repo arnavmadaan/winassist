@@ -241,6 +241,10 @@ pub fn line(n: &UiNode) -> String {
     if n.read_only && matches!(n.kind, ControlKind::Edit | ControlKind::Document) {
         s.push_str(" readonly");
     }
+    // Only big empty areas get this far, see `refs::is_surface`.
+    if n.node_ref.is_some() && n.name.is_empty() && n.kind.is_container() && !n.rect.is_empty() {
+        s.push_str(&format!(" open area {}x{}", n.rect.w, n.rect.h));
+    }
     s
 }
 

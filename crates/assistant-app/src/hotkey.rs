@@ -1,4 +1,4 @@
-//! Global hotkeys (Windows): summon the overlay (default Ctrl+Alt+Space), stop
+//! Global hotkeys (Windows): summon the overlay (default Ctrl+Alt+W), stop
 //! a running overlay task (default Ctrl+Alt+Esc) and talk (default Ctrl+Alt+V).
 //!
 //! `global-hotkey` registers with `RegisterHotKey` on the thread that runs the
@@ -36,12 +36,22 @@ pub struct Hotkeys {
     pub error: Option<String>,
 }
 
-/// Parse our config format ("Ctrl+Alt+Space") for global-hotkey.
+/// Parse our config format ("Ctrl+Alt+W") for global-hotkey.
 pub fn parse(s: &str) -> Result<HotKey, String> {
     HotKey::from_str(&s.replace(' ', "")).map_err(|e| format!("'{s}': {e}"))
 }
 
+fn taken(combo: &str, e: global_hotkey::Error) -> String {
+    tracing::warn!("registering {combo}: {e}");
+    format!("{combo} doesn't work: another app already uses it.")
+}
+
 impl Hotkeys {
+    /// Does the shortcut for the pop-up work?
+    pub fn summons(&self) -> bool {
+        self.summon.is_some()
+    }
+
     /// `voice` may be empty (no talk hotkey).
     pub fn new(
         ctx: eframe::egui::Context,
@@ -87,14 +97,14 @@ impl Hotkeys {
         match parse(summon) {
             Ok(k) => match self.mgr.register(k) {
                 Ok(()) => self.summon = Some(k),
-                Err(e) => errors.push(format!("{summon} is already in use by another app ({e})")),
+                Err(e) => errors.push(taken(summon, e)),
             },
             Err(e) => errors.push(e),
         }
         match parse(stop) {
             Ok(k) => match self.mgr.register(k) {
                 Ok(()) => self.stop = Some(k),
-                Err(e) => errors.push(format!("{stop} is already in use ({e})")),
+                Err(e) => errors.push(taken(stop, e)),
             },
             Err(e) => errors.push(e),
         }
@@ -102,12 +112,13 @@ impl Hotkeys {
             match parse(voice) {
                 Ok(k) => match self.mgr.register(k) {
                     Ok(()) => self.voice = Some(k),
-                    Err(e) => errors.push(format!("{voice} is already in use ({e})")),
+                    Err(e) => errors.push(taken(voice, e)),
                 },
                 Err(e) => errors.push(e),
             }
         }
-        self.error = (!errors.is_empty()).then(|| errors.join("; "));
+        // Nothing else tells people why a shortcut does nothing.
+        self.error = (!errors.is_empty()).then(|| errors.join(" "));
         if let Some(e) = &self.error {
             tracing::warn!("hotkeys: {e}");
         }
