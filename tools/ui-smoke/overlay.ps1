@@ -98,7 +98,7 @@ function OverlayRect {
 }
 # egui doesn't publish an AccessKit tree for the overlay's (immediate) viewport,
 # so buttons are pressed by position: offsets measured on the Linux run at 100% scale.
-$Offsets = @{ "Fix grammar" = @(63, 127); "Replace" = @(60, 425); "Undo" = @(444, 425) }
+$Offsets = @{ "Fix grammar" = @(75, 140); "Replace" = @(65, 421); "Undo" = @(345, 421) }
 function PressAt($name) {
   $r = OverlayRect
   if (-not $r) { return $false }

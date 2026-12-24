@@ -25,7 +25,7 @@ It connects to other systems only for these things:
 * **Update checks.** Shortly after it starts and every 12 hours, WinAssist asks
   GitHub whether there is a new version and downloads it. GitHub sees your IP
   address and nothing about you or your PC is added. Switch this off in
-  Settings > Updates.
+  Settings > General.
 * **Phone access**, only if you turn it on. Messages between phone and PC are
   end-to-end encrypted; Cloudflare or Tailscale, whichever you pick, carries
   them and sees connection details such as IP addresses. WinAssist downloads

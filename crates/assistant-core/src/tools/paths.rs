@@ -145,7 +145,7 @@ pub fn resolve_allowed(input: &str, ctx: &ToolContext) -> Result<PathBuf, ToolEr
         }
     }
     Err(ToolError::Denied(format!(
-        "{} is outside the folders WinAssist may access. The user can add folders in Settings → Allowed folders.",
+        "{} is outside the folders WinAssist may access. The user can add folders in Settings → Safety.",
         abs.display()
     )))
 }

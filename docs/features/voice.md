@@ -6,7 +6,7 @@ Say it instead of typing it: in the chat window, over any app, or on the phone.
 |---|---|
 | Any app | **Ctrl+Alt+V**, speak, pause. The on-screen assistant opens and acts. Press again to finish early. |
 | Chat window, on-screen assistant | Click the microphone, speak, pause. Esc cancels. |
-| Phone | Tap the microphone beside **Send**. |
+| Phone | Tap the microphone in the blue bar. |
 
 Recording stops by itself 1.3 s after you stop talking (or after 8 s if you
 say nothing). The text is then sent at once. Turn off **Send as soon as I stop

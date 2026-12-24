@@ -4,7 +4,7 @@
 //! The microphone is only open between a click (or the talk hotkey) and the
 //! end of that one request. Audio stays in memory and is never written to disk.
 
-use crate::theme::{self, Kind};
+use crate::theme::{self, Icon, Kind};
 use crate::worker::{Command, UiEvent, UiSink};
 use assistant_core::speech::{self, Endpointer, Heard, Resampler};
 use eframe::egui::{self};
@@ -158,77 +158,79 @@ impl Voice {
         self.error = None;
     }
 
-    /// The Speak cell of a bar.
-    pub fn cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: Target, kind: Kind) {
-        let r = if self.active_for(target) {
-            theme::block(ui, rect, "Done", Kind::Danger, theme::semi(15.0))
-                .on_hover_text("Stop listening")
-        } else {
-            theme::block(ui, rect, "Speak", kind, theme::semi(15.0))
-                .on_hover_text("Speak instead of typing")
-        };
-        if r.clicked() {
+    /// The microphone button on a bar.
+    pub fn button(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: Target) {
+        if theme::round(ui, rect, Icon::Mic, "Speak", Kind::OnBarQuiet).clicked() {
             self.toggle(target);
         }
     }
 
-    /// A red strip that shows how loud you are, or the last problem. Draws
-    /// nothing when idle.
-    pub fn status(&mut self, ui: &mut egui::Ui, target: Target) {
-        let w = ui.available_width();
-        if let Some(a) = self.active.as_ref().filter(|a| a.target == target) {
-            let (mut bar, _) = ui.allocate_exact_size(egui::vec2(w, 52.0), egui::Sense::hover());
-            theme::slab(ui.painter(), bar, theme::CORAL);
-            theme::hline(ui, bar.x_range(), bar.bottom());
-            bar.max.y -= theme::WALL;
-            let cancel = theme::button_in(ui, &mut bar, "Cancel");
-            let text = if a.transcribing {
-                ui.ctx().request_repaint_after(Duration::from_millis(100));
-                "Writing down what you said".to_string()
-            } else {
-                let t = a.started.elapsed().as_secs_f32();
-                format!("Listening {}", t as u32)
-            };
-            let words = ui.painter().text(
-                bar.left_center() + egui::vec2(theme::PAD, 0.0),
-                egui::Align2::LEFT_CENTER,
-                text,
-                theme::display(18.0),
-                theme::INK,
-            );
-            bar.min.x = (words.right() + 18.0).max(bar.left() + 160.0);
-            let level = f32::from_bits(a.control.level.load(Ordering::Relaxed));
-            let level = if a.transcribing { 0.0 } else { level };
-            columns(ui, bar, level, a.started.elapsed().as_secs_f32());
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-            if cancel {
-                self.cancel();
+    /// While someone speaks, the bar listens instead of taking text: how loud
+    /// they are, and buttons to stop or to be done.
+    pub fn listen(&mut self, ui: &mut egui::Ui, bar: egui::Rect, target: Target) {
+        let Some(a) = self.active.as_ref().filter(|a| a.target == target) else {
+            return;
+        };
+        let (transcribing, started) = (a.transcribing, a.started);
+        let level = f32::from_bits(a.control.level.load(Ordering::Relaxed));
+        let mut end = egui::Rect::from_center_size(
+            egui::pos2(bar.right() - 32.0, bar.center().y),
+            egui::Vec2::splat(44.0),
+        );
+        if !transcribing {
+            if theme::round(ui, end, Icon::Check, "Done", Kind::OnBar).clicked() {
+                self.finish();
             }
-        } else if let Some((_, e)) = self.error.as_ref().filter(|(t, _)| *t == target) {
-            let done = theme::alert_with(ui, e, Some("Dismiss"));
-            if done {
-                self.clear_error();
-            }
+            end = end.translate(egui::vec2(-48.0, 0.0));
         }
+        if theme::round(ui, end, Icon::Cross, "Cancel", Kind::OnBarQuiet).clicked() {
+            self.cancel();
+        }
+        let text = if transcribing {
+            "Writing that down…"
+        } else {
+            "Listening"
+        };
+        let words = ui.painter().text(
+            bar.left_center() + egui::vec2(22.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            text,
+            theme::regular(18.0),
+            egui::Color32::WHITE,
+        );
+        if !transcribing {
+            let wave = egui::Rect::from_min_max(
+                egui::pos2(words.right() + 18.0, bar.center().y - 14.0),
+                egui::pos2(end.left() - 8.0, bar.center().y + 14.0),
+            );
+            sound(ui, wave, level, started.elapsed().as_secs_f32());
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+    }
+
+    /// What went wrong last time, until dismissed.
+    pub fn problem(&mut self, ui: &mut egui::Ui, target: Target) {
+        if let Some((_, e)) = self.error.as_ref().filter(|(t, _)| *t == target)
+            && theme::alert_with(ui, e, Some("Dismiss"))
+        {
+            self.clear_error();
+        }
+    }
+
+    pub fn has_problem(&self, target: Target) -> bool {
+        self.error.as_ref().is_some_and(|(t, _)| *t == target)
     }
 }
 
-/// Concrete columns that rise with the loudness, to the end of `bar`.
-fn columns(ui: &egui::Ui, bar: egui::Rect, level: f32, t: f32) {
-    const STEP: f32 = 14.0;
-    let n = (bar.width() / STEP) as usize;
-    for i in 0..n {
+/// Small round-ended columns that grow with the loudness.
+fn sound(ui: &egui::Ui, bar: egui::Rect, level: f32, t: f32) {
+    const STEP: f32 = 7.0;
+    for i in 0..(bar.width() / STEP) as usize {
         let wave = 0.55 + 0.45 * (t * 9.0 + i as f32 * 1.7).sin() * (i as f32 * 0.9).cos();
-        let h = 5.0 + (bar.height() - 5.0) * (level * 1.6).min(1.0) * wave;
-        let x = bar.left() + i as f32 * STEP;
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(x, bar.bottom() - h.min(bar.height())),
-                egui::pos2(x + 9.0, bar.bottom()),
-            ),
-            0.0,
-            theme::INK,
-        );
+        let h = (bar.height() * (level * 1.6).min(1.0) * wave).max(3.0);
+        let c = egui::pos2(bar.left() + 1.5 + i as f32 * STEP, bar.center().y);
+        let r = egui::Rect::from_center_size(c, egui::vec2(3.0, h));
+        ui.painter().rect_filled(r, 1.5, egui::Color32::WHITE);
     }
 }
 

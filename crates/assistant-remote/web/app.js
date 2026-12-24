@@ -149,44 +149,31 @@ function why(d, output) {
   d.querySelector("b").append(el("small", "", String(text).slice(0, 300)));
 }
 
-// Pour text into its slab: as large as fits in `tall` pixels, and as wide a cut
-// of the typeface as that size allows. Same idea as the desktop's theme::pour.
-const WIDTHS = [125, 112, 100, 88, 75, 62];
-function pour(e, tall, [small, large]) {
-  e.poured = [tall, [small, large]];
-  if (!e.clientWidth) return;
-  e.style.overflowWrap = "normal";
-  for (let size = large; size >= small; size -= 2) {
-    e.style.fontSize = size + "px";
-    for (const w of WIDTHS) {
-      e.style.fontStretch = w + "%";
-      if (e.scrollWidth <= e.clientWidth && e.offsetHeight <= tall) return;
-    }
-  }
-  e.style.overflowWrap = ""; // one word longer than the line: let it break
+// Steps that follow each other fold into one line once there are several. While
+// they run you see the current one; one that failed or was denied always shows.
+function steps() {
+  const last = $("chat").lastElementChild;
+  if (last && last.classList.contains("steps")) return last;
+  const box = add("steps"), head = el("button", "count");
+  head.onclick = () => box.classList.toggle("open");
+  box.append(head);
+  return box;
 }
-function unpour(e) { delete e.poured; e.classList.remove("big"); e.removeAttribute("style"); }
-function repour() { for (const e of document.querySelectorAll(".user, .sum")) if (e.poured) pour(e, ...e.poured); }
-addEventListener("resize", repour);
-document.fonts.ready.then(repour);
-const ASK = [150, [20, 46]];
+function addStep(id, summary) {
+  const box = steps(), d = el("div", "tool running"); d.append(el("b", "", summary)); box.append(d); tools.set(id, d);
+  const n = box.childElementCount - 1;
+  box.classList.toggle("many", n > 1); box.firstChild.textContent = n + " steps"; scroll();
+}
 
 // Used by the card in the chat and by the sheet (settings.js).
 function approval(m) {
   const risky = m.risk === "dangerous", ask = el("div", "ask"), row = el("div", "row");
-  ask.append(risky ? "Approve this risky action?" : "Approve this action?");
+  ask.append(risky ? "This one is risky. Is it OK?" : "Is this OK?");
   const deny = el("button", "", "Deny"), allow = el("button", risky ? "danger" : "primary", "Allow");
   deny.onclick = () => send({ t: "approve", id: m.id, allow: false });
   allow.onclick = () => send({ t: "approve", id: m.id, allow: true });
   row.append(deny, allow);
   return [ask, el("div", "sum", m.summary), row];
-}
-
-// The latest request is the headline; the ones before it become plain slabs.
-function request(d, text) {
-  for (const old of document.querySelectorAll(".user.big")) unpour(old);
-  if (text.length > 140) return;
-  d.classList.add("big"); pour(d, 210, [24, 60]); scroll();
 }
 
 // ---- incoming ----
@@ -198,10 +185,10 @@ function onMsg(m) {
   switch (m.t) {
     case "assistant_delta": if (!live) { live = add("msg assistant"); live.raw = ""; } live.raw += m.text; rich(live, live.raw); scroll(); break;
     case "hello": $("pcname").textContent = m.pc_name || "WinAssist"; break;
-    case "user": { setBusy(true); const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "from " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); request(d, m.text); break; }
+    case "user": { setBusy(true); const d = add("msg user"); if (m.from && m.from !== deviceName()) { const f = document.createElement("span"); f.className = "from"; f.textContent = "From " + m.from; d.appendChild(f); } d.appendChild(document.createTextNode(m.text)); scroll(); break; }
     case "thinking": if (!thinking) thinking = add("thinking", "Working"); break;
     case "assistant": rich(live || add("msg assistant"), m.text); live = null; scroll(); break;
-    case "tool_started": { const d = add("tool running"); const b = document.createElement("b"); b.textContent = m.summary; d.appendChild(b); tools.set(m.id, d); break; }
+    case "tool_started": addStep(m.id, m.summary); break;
     case "tool_finished": { const d = tools.get(m.id); if (d) { d.className = "tool " + (m.ok ? "ok" : "fail"); if (!m.ok) why(d, m.output); } break; }
     case "tool_denied": { const d = tools.get(m.id); if (d) d.className = "tool denied"; break; }
     case "error": add("error", m.text); break;
@@ -220,7 +207,7 @@ function onMsg(m) {
 function showConfirm(m) {
   if (confirms.has(m.id)) return;
   const d = add("confirm " + m.risk);
-  d.append(...approval(m)); pour(d.querySelector(".sum"), ...ASK); scroll();
+  d.append(...approval(m)); scroll();
   confirms.set(m.id, d);
   if (window.settingsConfirm) window.settingsConfirm(m);
   if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
@@ -228,7 +215,7 @@ function showConfirm(m) {
 function resolveConfirm(m) {
   if (window.settingsConfirmDone) window.settingsConfirmDone(m);
   const d = confirms.get(m.id); if (!d) return;
-  const row = d.querySelector(".row"); if (row) row.remove(); d.classList.add("settled"); unpour(d.querySelector(".sum"));
+  const row = d.querySelector(".row"); if (row) row.remove(); d.classList.add("settled");
   const done = document.createElement("div"); done.className = "done"; done.textContent = (m.allow ? "Allowed" : "Denied") + " on " + m.by;
   d.appendChild(done);
 }

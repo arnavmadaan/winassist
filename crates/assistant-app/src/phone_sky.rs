@@ -68,7 +68,7 @@ impl PhoneSky {
             return note(
                 &sink,
                 false,
-                "Turn on \"Allow paired phones to control this PC\" in WinAssist Settings > Phone on the PC first.",
+                "Turn on \"Control this PC\" in WinAssist Settings > Phone on the PC first.",
             );
         }
         let Some(screen) = w.screen.clone() else {

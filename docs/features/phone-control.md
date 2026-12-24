@@ -1,8 +1,8 @@
 # Operating the PC from the phone
 
 On the phone, open **Screen**. You see the PC live, with three ways to work on
-it below the picture. All three need **Allow paired phones to control this PC**
-(Settings → Phone on the PC, or the checkbox next to the QR code). Only the PC
+it below the picture. All three need **Control this PC**
+(Settings → Phone on the PC, or the switch next to the QR code). Only the PC
 can change that setting.
 
 | Tab | What it does |
@@ -51,8 +51,8 @@ of the picture and in the desktop window. The first answer counts.
 * Windows doesn't let apps touch the lock screen, UAC prompts or windows that
   run as administrator. If the PC is locked you can't unlock it from the phone.
 * Raw mouse clicks by the assistant (when an app exposes no controls) ask every
-  time by default. *Settings → On-screen assistant → Raw mouse/keyboard → Ask
-  once per task* on the PC makes long tasks in such apps practical.
+  time by default. *Settings → Pop-up → More options → Raw mouse and
+  keyboard → Once per task* on the PC makes long tasks in such apps practical.
 * `window_wait` picks an already open window if one matches.
 * Reading the selection may press Ctrl+C in the app and restore the clipboard,
   like the overlay; the same setting turns it off.

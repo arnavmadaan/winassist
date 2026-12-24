@@ -27,7 +27,7 @@ who is first; the second process signals the auto-reset event
 are per-session (`Local\`), so two signed-in users each get their own copy.
 
 ## Start at login
-Settings → *Start WinAssist when I sign in* (also on the phone's WinAssist
+Settings → General → *Start when I sign in* (also on the phone's WinAssist
 tab). It writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WinAssist`
 = `"…\winassist.exe" --background`. With `--background` the app starts hidden
 in the tray. The registry is the source of truth: on start-up the setting is

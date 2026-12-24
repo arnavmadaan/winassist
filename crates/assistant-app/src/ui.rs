@@ -3,7 +3,7 @@
 mod chat;
 mod settings;
 
-pub use chat::{approval_paint, approval_title};
+pub use chat::approval;
 
 use crate::overlay::Overlay;
 use crate::secrets;
@@ -514,12 +514,9 @@ impl eframe::App for App {
             crate::theme::dress_windows(dark);
             self.dressed = Some(dark);
         }
-        let bare = || crate::theme::bare(0, 0);
-        crate::theme::wall(ui);
-        if self.settings.is_none() && self.items.is_empty() && !self.busy {
-            // The mark is part of the wall: it runs on behind the header.
-            crate::theme::cast_mark(ui.painter(), chat::mark_place(ctx.viewport_rect()));
-        }
+        let bare = || egui::Frame::NONE;
+        let page = crate::theme::pal(ui).bg;
+        ui.painter().rect_filled(ctx.viewport_rect(), 0.0, page);
         if matches!(self.updates.state(), crate::updater::State::Ready(..)) {
             let mut quit = false;
             egui::Panel::top("update")

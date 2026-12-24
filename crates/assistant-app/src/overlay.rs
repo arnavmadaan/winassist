@@ -9,7 +9,7 @@
 //! visible; the first frame is requested with `RequestPaintWhileHidden`.
 
 use crate::markdown;
-use crate::theme::{self, Arrow, COBALT, Kind, PAD, Step, WALL, pal};
+use crate::theme::{self, BLUE, Icon, Kind, RED, Step, pal};
 use crate::voice::{Target, Voice};
 use crate::worker::{Command, OverlayEvent};
 use assistant_core::AgentEvent;
@@ -19,8 +19,8 @@ use assistant_core::screen::ContextBundle;
 use assistant_screen::prompt::Chips;
 use assistant_screen::quick::QuickAction;
 use eframe::egui::{
-    self, Align2, Color32, Margin, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2,
-    ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
+    self, Align, Align2, Color32, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense,
+    Stroke, TextEdit, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2,
 };
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -31,12 +31,11 @@ const WIDTH: f32 = 560.0;
 /// tall as its controls.
 const HEIGHT: f32 = 500.0;
 /// First guess for that; measured once drawn.
-const IDLE_HEIGHT: f32 = 244.0;
-/// The bars: what you type, what it is about, and the quick actions.
-const PROMPT: f32 = 62.0;
-const ABOUT: f32 = 36.0;
-const QUICK: f32 = 44.0;
-const FOOT: f32 = 48.0;
+const IDLE_HEIGHT: f32 = 240.0;
+/// Height of the bar.
+const BAR: f32 = 64.0;
+/// Text starts this far from the edge.
+const EDGE: i8 = 22;
 /// Open the overlay at the latest this long after the hotkey, even if the
 /// context isn't back yet.
 const OPEN_DEADLINE: Duration = Duration::from_millis(600);
@@ -54,7 +53,6 @@ enum OItem {
     Tool {
         id: String,
         summary: String,
-        risk: Risk,
         status: Status,
     },
     Error(String),
@@ -332,12 +330,9 @@ impl Overlay {
                 Some(OItem::Assistant(s)) if was_live => *s = t,
                 _ => self.items.push(OItem::Assistant(t)),
             },
-            AgentEvent::ToolStarted {
-                id, summary, risk, ..
-            } => self.items.push(OItem::Tool {
+            AgentEvent::ToolStarted { id, summary, .. } => self.items.push(OItem::Tool {
                 id,
                 summary,
-                risk,
                 status: Status::Running,
             }),
             AgentEvent::ToolFinished { id, ok, output } => self.set_tool(
@@ -502,58 +497,73 @@ impl Overlay {
 
         let mut to_chat = false;
         let p = pal(ui);
-        theme::wall(ui);
-        // Inside the outline.
-        const EDGE: i8 = WALL as i8;
-        let bar = |top, bottom| {
-            egui::Frame::new().inner_margin(Margin {
-                left: EDGE,
-                right: EDGE,
-                top,
-                bottom,
-            })
-        };
+        let whole = ui.ctx().viewport_rect();
+        ui.painter().rect_filled(whole, 0.0, p.bg);
         let top = egui::Panel::top("sky-top")
             .show_separator_line(false)
-            .frame(bar(EDGE, 0))
+            .frame(Frame::NONE)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                self.prompt_row(ui, cmd, voice.as_deref_mut());
-                if let Some(v) = voice {
-                    v.status(ui, Target::Overlay);
-                }
-                self.about_row(ui);
-                // An approval needs the room, and nothing else can run anyway.
-                if self.confirms.is_empty() {
-                    self.quick_grid(ui, cmd);
+                // The bar turns into the question, and nothing else can run anyway.
+                if !self.confirms.is_empty() {
+                    self.approval(ui);
+                } else {
+                    self.prompt_row(ui, cmd, voice.as_deref_mut());
+                    Frame::new()
+                        .inner_margin(Margin {
+                            left: EDGE,
+                            right: EDGE,
+                            top: 12,
+                            bottom: 0,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            if let Some(v) = voice {
+                                v.problem(ui, Target::Overlay);
+                            }
+                            self.about_row(ui);
+                            self.quick_actions(ui, cmd);
+                        });
                 }
                 ui.min_rect().height()
             });
         let foot = egui::Panel::bottom("sky-foot")
             .show_separator_line(false)
-            .frame(bar(0, EDGE))
+            .frame(Frame::new().inner_margin(Margin {
+                left: EDGE - 8,
+                right: EDGE - 10,
+                top: 10,
+                bottom: 10,
+            }))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
                 self.result_row(ui, cmd);
                 to_chat = self.footer(ui, cmd);
-                ui.min_rect().height()
+                ui.min_rect().height() + 20.0
             });
+        let gap = Margin {
+            top: 8,
+            ..Margin::ZERO
+        };
         egui::CentralPanel::default()
-            .frame(bar(0, 0))
+            .frame(Frame::new().inner_margin(gap))
             .show(ui, |ui| self.results(ui));
-        let whole = ui.ctx().viewport_rect();
-        ui.painter().rect_stroke(
-            whole,
-            0.0,
-            Stroke::new(WALL, p.ink),
-            egui::StrokeKind::Inside,
-        );
+        // An edge, for pages of the same colour below it.
+        let edge = Stroke::new(1.0, p.line);
+        let below = whole.with_min_y(whole.top() + if top.inner > BAR { BAR } else { 0.0 });
+        for (a, b) in [
+            (below.left_top(), below.left_bottom()),
+            (below.right_top(), below.right_bottom()),
+            (below.left_bottom(), below.right_bottom()),
+        ] {
+            ui.painter().line_segment([a, b], edge);
+        }
         let quiet = self.items.is_empty()
             && self.result.is_none()
             && self.confirms.is_empty()
             && !self.busy;
         let want = if quiet {
-            (top.inner + foot.inner + 2.0 * WALL).ceil()
+            (top.inner + foot.inner).ceil()
         } else {
             HEIGHT
         };
@@ -574,87 +584,47 @@ impl Overlay {
     }
 
     /// What the question is about: the app, the selection, the whole window.
-    /// Painted cells are part of the question; press one to add or drop it.
+    /// Press one to leave it out or to add it.
     fn about_row(&mut self, ui: &mut egui::Ui) {
         let p = pal(ui);
-        let size = vec2(ui.available_width(), ABOUT + WALL);
-        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
-        theme::hline(ui, all.x_range(), all.bottom());
-        let mut bar = all.with_max_y(all.bottom() - WALL);
-        let font = theme::semi(14.0);
+        let mut notes: Vec<(Color32, String)> = vec![];
         match &self.bundle {
             None => {
-                ui.painter().text(
-                    bar.left_center() + vec2(14.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    "Reading the app…",
-                    font,
-                    p.muted,
-                );
+                theme::note(ui, "Looking at the app…");
                 ui.ctx().request_repaint_after(Duration::from_millis(60));
             }
             Some(b) => {
-                let mut cell = |bar: &mut Rect, id: &str, text: &str, on: &mut bool| {
-                    let text = if *on {
-                        text.to_string()
-                    } else {
-                        format!("+ {text}")
-                    };
-                    let w = theme::cell_width(ui, &text, font.clone()).min(bar.width());
-                    let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
-                    bar.min.x += w + WALL;
-                    let kind = if *on { Kind::Ink } else { Kind::Secondary };
-                    ui.push_id(id, |ui| {
-                        if theme::block(ui, rect, &text, kind, font.clone())
-                            .on_hover_text(if *on { "Leave this out" } else { "Add this" })
-                            .clicked()
-                        {
-                            *on = !*on;
-                        }
-                    });
-                    if !*on {
-                        theme::vline(ui, rect.right(), rect.y_range());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(16.0, 2.0);
+                    ui.spacing_mut().interact_size.y = 26.0;
+                    if let Some(s) = &b.selection {
+                        let words = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let label = format!("“{}”", shorten(&words, 22));
+                        about(ui, "selection", &label, &mut self.chips.selection);
                     }
-                };
-                let label = shorten(&b.window.label(), 24);
-                cell(&mut bar, "app", &label, &mut self.chips.app);
-                if let Some(s) = &b.selection {
-                    let words = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let label = format!("“{}”", shorten(&words, 24));
-                    cell(&mut bar, "selection", &label, &mut self.chips.selection);
+                    let label = shorten(&b.window.label(), 20);
+                    about(ui, "app", &label, &mut self.chips.app);
+                    if !b.blocked && !b.window.elevated {
+                        about(ui, "window", "Whole window", &mut self.chips.window);
+                    }
+                });
+                notes.extend(b.notes.iter().map(|n| (p.warn, n.clone())));
+                if b.window.elevated {
+                    let t = "Admin window: WinAssist can't read or act in it.";
+                    notes.push((p.warn, t.into()));
                 }
-                if !b.blocked && !b.window.elevated {
-                    cell(&mut bar, "window", "Whole window", &mut self.chips.window);
+                if self.chips.window && b.outline.is_none() {
+                    let t = "The model reads the window when it needs to.";
+                    notes.push((p.muted, t.into()));
                 }
-            }
-        }
-        let mut notes: Vec<(egui::Color32, String)> = vec![];
-        if let Some(b) = &self.bundle {
-            notes.extend(b.notes.iter().map(|n| (p.warn, n.clone())));
-            if b.window.elevated {
-                let t = "Admin window: WinAssist can't read or act in it.";
-                notes.push((p.warn, t.into()));
             }
         }
         if let Some(e) = &self.error {
             theme::alert(ui, e);
         }
-        if self.chips.window && self.bundle.as_ref().is_some_and(|b| b.outline.is_none()) {
-            let t = "The model reads the window when it needs to.";
-            notes.push((p.muted, t.into()));
+        for (ink, t) in &notes {
+            theme::message(ui, *ink, t);
         }
-        if notes.is_empty() {
-            return;
-        }
-        egui::Frame::new()
-            .inner_margin(Margin::symmetric(14, 9))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for (ink, t) in &notes {
-                    theme::message(ui, *ink, t);
-                }
-            });
-        theme::hline(ui, all.x_range(), ui.min_rect().bottom());
     }
 
     /// Text from the microphone: send it, or leave it in the box to check.
@@ -702,33 +672,39 @@ impl Overlay {
         cmd: &mpsc::UnboundedSender<Command>,
         voice: Option<&mut Voice>,
     ) {
-        let p = pal(ui);
-        let size = vec2(ui.available_width(), PROMPT + WALL);
-        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
-        theme::hline(ui, all.x_range(), all.bottom());
-        let mut bar = all.with_max_y(all.bottom() - WALL);
-        let corner = bar.with_max_x(bar.left() + PROMPT);
-        theme::slab(ui.painter(), corner, COBALT);
-        theme::mark(ui.painter(), corner.center(), 38.0, Color32::WHITE);
-        bar.min.x += PROMPT;
-        let end = bar.with_min_x(bar.right() - PROMPT);
-        bar.max.x = end.left();
-        let speak = voice.is_some().then(|| {
-            let w = theme::cell_width(ui, "Speak", theme::semi(15.0));
-            let rect = bar.with_min_x(bar.right() - w);
-            bar.max.x -= w + WALL;
-            theme::vline(ui, bar.right(), rect.y_range());
-            rect
-        });
-        ui.visuals_mut().text_cursor.stroke = Stroke::new(WALL, p.ink);
-        let edit = ui.put(
-            bar.shrink2(vec2(14.0, 0.0)),
-            TextEdit::singleline(&mut self.input)
-                .font(theme::semi(20.0))
-                .frame(egui::Frame::NONE)
-                .align(Align2::LEFT_CENTER)
-                .hint_text(RichText::new("Tell it what to do here").font(theme::semi(20.0))),
-        );
+        let size = vec2(ui.available_width(), BAR);
+        let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, BLUE);
+        let mic = voice.is_some();
+        let mut voice = voice;
+        if let Some(v) = voice.as_deref_mut()
+            && v.active_for(Target::Overlay)
+        {
+            return v.listen(ui, bar, Target::Overlay);
+        }
+        let end = Rect::from_center_size(bar.right_center() - vec2(32.0, 0.0), Vec2::splat(44.0));
+        let text = bar
+            .with_min_x(bar.left() + EDGE as f32)
+            .with_max_x(end.left() - if mic { 52.0 } else { 8.0 });
+        let font = theme::regular(19.0);
+        let edit = ui
+            .scope(|ui| {
+                theme::on_bar(ui);
+                ui.put(
+                    text,
+                    TextEdit::singleline(&mut self.input)
+                        .font(font.clone())
+                        .text_color(Color32::WHITE)
+                        .frame(Frame::NONE)
+                        .align(Align2::LEFT_CENTER)
+                        .hint_text(
+                            RichText::new("Tell me what to do here")
+                                .font(font)
+                                .color(theme::veil(0.86)),
+                        ),
+                )
+            })
+            .inner;
         if self.frames <= 3
             || (!edit.has_focus()
                 && ui.memory(|m| m.focused().is_none())
@@ -737,76 +713,46 @@ impl Overlay {
             edit.request_focus();
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if let (Some(v), Some(rect)) = (voice, speak) {
-            v.cell(ui, rect, Target::Overlay, Kind::Secondary);
+        if let Some(v) = voice {
+            v.button(ui, end.translate(vec2(-48.0, 0.0)), Target::Overlay);
         }
         if self.busy {
-            if theme::block(ui, end, "Stop", Kind::Danger, theme::semi(15.5)).clicked() {
+            if theme::round(ui, end, Icon::Stop, "Stop", Kind::OnBar).clicked() {
                 let _ = cmd.send(Command::OverlayStop);
             }
             return;
         }
-        let send = theme::sign(ui, end, Arrow::Up, "Send", Kind::Primary).clicked();
+        let send = theme::round(ui, end, Icon::Up, "Send", Kind::OnBar).clicked();
         if (send || enter) && !self.input.trim().is_empty() {
             self.submit(cmd);
         }
     }
 
-    /// Everything that can be done to the selection, four to a row.
-    fn quick_grid(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
+    /// Everything that can be done to the selection.
+    fn quick_actions(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) {
         let has_sel =
             self.chips.selection && self.bundle.as_ref().is_some_and(|b| b.selection.is_some());
         if !has_sel {
             return;
         }
         let mut run = None;
-        let size = vec2(ui.available_width(), 2.0 * QUICK);
-        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
-        let w = all.width() / 4.0;
-        for row in 1..=2 {
-            theme::hline(ui, all.x_range(), all.top() + row as f32 * QUICK);
-        }
+        ui.add_space(2.0);
         ui.add_enabled_ui(!self.busy, |ui| {
             use QuickAction::*;
-            let lang = self.translate_to.clone();
-            let actions = [
-                FixGrammar,
-                Rewrite,
-                Shorter,
-                Formal,
-                Casual,
-                Explain,
-                Translate(lang),
-            ];
-            for (i, a) in actions.into_iter().enumerate() {
-                let at = all.min + vec2((i % 4) as f32 * w, (i / 4) as f32 * QUICK);
-                let mut rect = Rect::from_min_size(at, vec2(w, QUICK - WALL));
-                if i % 4 > 0 {
-                    theme::vline(ui, rect.left(), rect.y_range());
-                    rect.min.x += WALL;
-                }
-                let label = match a {
-                    Translate(_) => "Translate to".to_string(),
-                    _ => a.label(),
-                };
-                if theme::block(ui, rect, &label, Kind::Secondary, theme::semi(15.0)).clicked() {
+            let mut press = |ui: &mut egui::Ui, a: QuickAction, label: &str| {
+                if theme::small_button(ui, label).clicked() {
                     run = Some(a);
                 }
-            }
-            let slot = Rect::from_min_max(all.min + vec2(3.0 * w, QUICK), all.max);
-            let slot = slot.with_max_y(slot.bottom() - WALL);
-            theme::vline(ui, slot.left(), slot.y_range());
-            ui.put(
-                slot.with_min_x(slot.left() + WALL),
-                TextEdit::singleline(&mut self.translate_to)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(pal(ui).field)
-                            .inner_margin(Margin::symmetric(12, 0)),
-                    )
-                    .align(Align2::LEFT_CENTER)
-                    .font(theme::semi(15.0)),
-            );
+            };
+            ui.horizontal_wrapped(|ui| {
+                for a in [FixGrammar, Rewrite, Shorter, Formal, Casual, Explain] {
+                    let label = a.label();
+                    press(ui, a, &label);
+                }
+                let to = Translate(self.translate_to.clone());
+                press(ui, to, "Translate to");
+                ui.add(theme::text_box(&mut self.translate_to).desired_width(110.0));
+            });
         });
         if let Some(a) = run {
             self.run_quick(a, cmd);
@@ -827,45 +773,32 @@ impl Overlay {
         let mut decision = None;
         let mut allow_task = false;
         let risky = req.risk == Risk::Dangerous;
-        let (paint, ink) = crate::ui::approval_paint(risky);
-        let back = ui.painter().add(egui::Shape::Noop);
-        let slab = egui::Frame::new().show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let w = ui.available_width();
-            let title = if req.tool == "screen_screenshot" {
-                "Allow a screenshot?"
-            } else {
-                crate::ui::approval_title(risky)
-            };
-            let g = theme::pour(ui, &req.summary, vec2(w - 2.0 * PAD, 104.0), (18.0, 42.0));
-            let size = vec2(w, 40.0 + g.size().y + 18.0);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            ui.painter().text(
-                rect.min + vec2(PAD, 13.0),
-                Align2::LEFT_TOP,
-                title,
-                theme::semi(15.0),
-                ink,
-            );
-            theme::words(ui, rect.min + vec2(PAD, 38.0), g, ink);
-            decision = theme::two_answers(ui, ink, "Deny", "Allow", 66.0);
-            if covered_by_task_allow(req) {
-                let (rect, _) = ui.allocate_exact_size(vec2(w, 46.0), Sense::hover());
-                let label = "Allow for this task";
-                if theme::block(ui, rect, label, Kind::Ink, theme::semi(16.0))
-                    .on_hover_text(
-                        "Also allow this task's other low-risk steps. Risky actions still ask.",
-                    )
-                    .clicked()
-                {
-                    decision = Some(true);
-                    allow_task = true;
+        Frame::new()
+            .fill(if risky { RED } else { BLUE })
+            .inner_margin(Margin::symmetric(EDGE, 18))
+            .show(ui, |ui| {
+                theme::on_bar(ui);
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 6.0;
+                crate::ui::approval(ui, &req.tool, &req.summary, risky, 110.0);
+                decision = theme::two_answers(ui, "Deny", "Allow");
+                if covered_by_task_allow(req) {
+                    ui.add_space(4.0);
+                    let size = vec2(ui.available_width(), 42.0);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let label = "Allow for this task";
+                    let font = theme::semi(16.0);
+                    if theme::button_at(ui, rect, label, Kind::OnBarQuiet, font)
+                        .on_hover_text(
+                            "Also allow this task's other low-risk steps. Risky actions still ask.",
+                        )
+                        .clicked()
+                    {
+                        decision = Some(true);
+                        allow_task = true;
+                    }
                 }
-            }
-        });
-        let rect = slab.response.rect;
-        ui.painter()
-            .set(back, theme::slab_shape(ui.ctx(), rect, paint));
+            });
         if let Some(d) = decision
             && let Some((_, tx)) = self.confirms.pop_front()
         {
@@ -886,96 +819,78 @@ impl Overlay {
     }
 
     fn results(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        self.approval(ui);
         ScrollArea::vertical()
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let n = self.items.len();
-                for (i, it) in self.items.iter().enumerate() {
-                    let last = i + 1 == n && !self.busy
-                        || matches!(self.items.get(i + 1), Some(OItem::User(_)));
-                    match it {
-                        OItem::User(t) => {
-                            let w = ui.available_width();
-                            let g = ui.painter().layout(
-                                t.clone(),
-                                theme::semi(17.0),
-                                Color32::WHITE,
-                                w - 28.0,
-                            );
-                            let size = vec2(w, g.size().y + 18.0);
-                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                            theme::slab(ui.painter(), rect, COBALT);
-                            if i > 0 {
-                                theme::hline(ui, rect.x_range(), rect.top() + 1.0);
-                            }
-                            theme::words(ui, rect.min + vec2(14.0, 9.0), g, Color32::WHITE);
-                        }
-                        OItem::Assistant(t) => {
-                            let under = ui.painter().add(egui::Shape::Noop);
-                            let (_, rect) =
-                                theme::beside(ui, (12, 16), |ui| markdown::show(ui, t, 16.0));
-                            if last || self.live {
-                                theme::terminus(ui.painter(), rect.left(), rect.top());
-                            } else {
-                                ui.painter()
-                                    .set(under, theme::line_shape(rect.left(), rect.y_range()));
-                            }
-                        }
-                        OItem::Tool {
-                            summary,
-                            risk,
-                            status,
-                            ..
-                        } => {
-                            let s = match status {
-                                Status::Running => Step::Running,
-                                Status::Ok => Step::Ok,
-                                Status::Failed(_) => Step::Failed,
-                                Status::Denied => Step::Denied,
-                            };
-                            let risky = *risk == Risk::Dangerous;
-                            let r = theme::step_row(ui, summary, risky, s, None, 40.0);
-                            if let Status::Failed(e) = status {
-                                r.on_hover_text(e);
-                            }
-                        }
-                        OItem::Error(e) => theme::alert(ui, e),
-                        OItem::Notice(n) => {
-                            egui::Frame::new()
-                                .inner_margin(Margin::symmetric(14, 10))
-                                .show(ui, |ui| theme::note(ui, n));
-                        }
+                Frame::new()
+                    .inner_margin(Margin::symmetric(EDGE, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        self.said(ui);
+                    });
+            });
+    }
+
+    fn said(&self, ui: &mut egui::Ui) {
+        for (i, it) in self.items.iter().enumerate() {
+            match it {
+                OItem::User(t) => {
+                    ui.add_space(if i == 0 { 12.0 } else { 22.0 });
+                    let ask = RichText::new(t).font(theme::semi(17.0));
+                    ui.add(Label::new(ask).wrap());
+                }
+                OItem::Assistant(t) => {
+                    ui.add_space(8.0);
+                    ui.scope(|ui| markdown::show(ui, t, 16.0));
+                }
+                OItem::Tool {
+                    summary, status, ..
+                } => {
+                    let s = match status {
+                        Status::Running => Step::Running,
+                        Status::Ok => Step::Ok,
+                        Status::Failed(_) => Step::Failed,
+                        Status::Denied => Step::Denied,
+                    };
+                    let r = theme::step_row(ui, summary, s, None);
+                    if let Status::Failed(e) = status {
+                        r.on_hover_text(e);
                     }
                 }
-                if let Some(r) = &self.result {
-                    // A short result is set large.
-                    let size = if r.text.chars().count() < 180 {
-                        25.0
-                    } else {
-                        16.5
-                    };
-                    egui::Frame::new()
-                        .inner_margin(Margin::symmetric(14, 16))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            markdown::show(ui, &r.text, size);
-                        });
+                OItem::Error(e) => {
+                    ui.add_space(8.0);
+                    theme::alert(ui, e);
                 }
-                let waiting = matches!(
-                    self.items.last(),
-                    Some(OItem::Tool {
-                        status: Status::Running,
-                        ..
-                    })
-                );
-                if self.busy && !self.live && !waiting && self.confirms.is_empty() {
-                    theme::roller(ui, "Working. Esc stops it.");
+                OItem::Notice(n) => {
+                    ui.add_space(8.0);
+                    theme::note(ui, n);
                 }
-            });
+            }
+        }
+        if let Some(r) = &self.result {
+            ui.add_space(6.0);
+            // A short result is set larger.
+            let size = if r.text.chars().count() < 180 {
+                21.0
+            } else {
+                16.0
+            };
+            ui.scope(|ui| markdown::show(ui, &r.text, size));
+        }
+        let waiting = matches!(
+            self.items.last(),
+            Some(OItem::Tool {
+                status: Status::Running,
+                ..
+            })
+        );
+        if self.busy && !self.live && !waiting && self.confirms.is_empty() {
+            ui.add_space(4.0);
+            theme::step_row(ui, "Working. Esc stops it.", Step::Running, None);
+        }
+        ui.add_space(8.0);
     }
 
     /// What to do with the result.
@@ -983,77 +898,56 @@ impl Overlay {
         if self.result.is_none() && !self.replaced {
             return;
         }
-        let size = vec2(ui.available_width(), FOOT + WALL);
-        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
-        theme::hline(ui, all.x_range(), all.top() + WALL);
-        let bar = all.with_min_y(all.top() + WALL);
-        let font = theme::semi(16.0);
-        let selection = self.bundle.as_ref().and_then(|b| b.selection.as_ref());
-        let mut x = bar.left();
-        let mut cell = |label: &str, kind: Kind, extra: f32| {
-            let w = theme::cell_width(ui, label, font.clone()) + extra;
-            let rect = Rect::from_min_max(pos2(x, bar.top()), pos2(x + w, bar.bottom()));
-            x += w + WALL;
-            theme::vline(ui, rect.right(), rect.y_range());
-            theme::block(ui, rect, label, kind, font.clone()).clicked()
-        };
-        if let Some(r) = &self.result {
-            if r.replace
-                && let Some(sel) = selection.filter(|s| s.editable)
-            {
-                if cell("Replace", Kind::Primary, 110.0) {
-                    let _ = cmd.send(Command::OverlayReplace {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let selection = self.bundle.as_ref().and_then(|b| b.selection.as_ref());
+            if let Some(r) = &self.result {
+                if r.replace
+                    && let Some(sel) = selection.filter(|s| s.editable)
+                {
+                    if theme::button(ui, "Replace", Kind::Primary).clicked() {
+                        let _ = cmd.send(Command::OverlayReplace {
+                            text: r.text.clone(),
+                        });
+                    }
+                    if theme::button(ui, "Insert below", Kind::Secondary).clicked() {
+                        let _ = cmd.send(Command::OverlayReplace {
+                            text: format!("{}\n\n{}", sel.text.trim_end(), r.text.trim()),
+                        });
+                    }
+                }
+                if theme::button(ui, "Copy", Kind::Secondary).clicked() {
+                    let _ = cmd.send(Command::OverlayCopy {
                         text: r.text.clone(),
                     });
                 }
-                if cell("Insert below", Kind::Secondary, 0.0) {
-                    let _ = cmd.send(Command::OverlayReplace {
-                        text: format!("{}\n\n{}", sel.text.trim_end(), r.text.trim()),
-                    });
-                }
             }
-            if cell("Copy", Kind::Secondary, 0.0) {
-                let _ = cmd.send(Command::OverlayCopy {
-                    text: r.text.clone(),
-                });
+            if self.replaced && theme::button(ui, "Undo", Kind::Secondary).clicked() {
+                let _ = cmd.send(Command::OverlayUndo);
+                self.replaced = false;
             }
-        }
-        if self.replaced && cell("Undo", Kind::Secondary, 0.0) {
-            let _ = cmd.send(Command::OverlayUndo);
-            self.replaced = false;
-        }
+        });
+        ui.add_space(6.0);
     }
 
     /// The window's own controls. True when "Open in chat" was clicked.
     fn footer(&mut self, ui: &mut egui::Ui, cmd: &mpsc::UnboundedSender<Command>) -> bool {
         let mut to_chat = false;
-        let content = !self.items.is_empty()
-            || self.result.is_some()
-            || !self.confirms.is_empty()
-            || self.busy;
-        // With nothing above it but another bar, that bar's wall is enough.
-        let wall = if content { WALL } else { 0.0 };
-        let size = vec2(ui.available_width(), FOOT + wall);
-        let (all, _) = ui.allocate_exact_size(size, Sense::hover());
-        if content {
-            theme::hline(ui, all.x_range(), all.top() + WALL);
-        }
-        let mut bar = all.with_min_y(all.top() + wall);
-        let font = theme::semi(15.0);
-        if theme::cell(ui, &mut bar, "Close", Kind::Secondary, font.clone())
-            .on_hover_text("Esc")
-            .clicked()
-        {
-            self.close(cmd, true);
-        }
-        if !self.items.is_empty()
-            && theme::cell(ui, &mut bar, "Open in chat", Kind::Secondary, font).clicked()
-        {
-            let _ = cmd.send(Command::OverlayToChat);
-            to_chat = true;
-        }
-        theme::bar_switch(ui, &mut bar, &mut self.agent, "Let it use the app")
-            .on_hover_text("WinAssist may read the window, click and type in it. Without this, a question about selected text is only answered.");
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            theme::small_switch(ui, &mut self.agent, "Let it use the app")
+                .on_hover_text("WinAssist may read the window, click and type in it. Without this, a question about selected text is only answered.");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if theme::quiet(ui, "Close").on_hover_text("Esc").clicked() {
+                    self.close(cmd, true);
+                }
+                if !self.items.is_empty() && theme::quiet(ui, "Open in chat").clicked() {
+                    let _ = cmd.send(Command::OverlayToChat);
+                    to_chat = true;
+                }
+            });
+        });
         to_chat
     }
 
@@ -1068,6 +962,41 @@ impl Overlay {
             })
             .chain(self.result.as_ref().map(|r| (false, r.text.clone())))
             .collect()
+    }
+}
+
+/// One thing the question may be about: a tick when it is part of it, a plus
+/// when it could be.
+fn about(ui: &mut egui::Ui, id: &str, text: &str, on: &mut bool) {
+    let p = pal(ui);
+    let g = ui
+        .painter()
+        .layout_no_wrap(text.into(), theme::regular(15.0), Color32::PLACEHOLDER);
+    let size = vec2(22.0 + g.size().x, 26.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let r = ui.interact(rect, ui.scope_id().with(("about", id)), Sense::click());
+    let ink = if *on || r.hovered() || r.has_focus() {
+        p.ink
+    } else {
+        p.muted
+    };
+    let c = rect.left_center() + vec2(7.0, 0.0);
+    let (sign, sign_ink) = if *on {
+        (Icon::Check, p.accent)
+    } else {
+        (Icon::Plus, ink)
+    };
+    theme::icon(ui.painter(), c, 15.0, sign, sign_ink);
+    let at = rect.left_center() + vec2(22.0, -g.size().y / 2.0);
+    ui.painter().galley(at, g, ink);
+    let state = *on;
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, state, text));
+    let hint = if *on { "Leave this out" } else { "Add this" };
+    if r.on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        *on = !*on;
     }
 }
 

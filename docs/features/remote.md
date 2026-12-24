@@ -8,10 +8,10 @@ scanning a QR code. No account, no app store, no server to rent.
 
 1. On the PC: **Settings → Phone**, turn on **Let my phone reach WinAssist**,
    keep **Temporary** (or pick a [permanent one](#permanent-address)),
-   and **Save settings**. The
+   and **Save**. The
    status line turns to *Online at https://….trycloudflare.com* after a few
    seconds (the first time, WinAssist downloads `cloudflared`, ~55 MB).
-2. Click **Pair a phone…** and scan the QR code with the phone's camera.
+2. Click **Pair a phone** and scan the QR code with the phone's camera.
    The page that opens pairs itself; add it to the home screen to use it like
    an app.
 3. Chat as on the desktop. Approval requests appear on the desktop **and** on
@@ -40,7 +40,7 @@ address, and so the pairing:
 | Cost | Free account | Free account, plus a domain |
 | On the phone | Nothing to install | Nothing to install |
 
-**Tailscale.** Pick *Permanent address, free* and save. Settings then says
+**Tailscale.** Pick *Permanent, free* and save. Settings then says
 what is missing, one step at a time, each with a link: install Tailscale, sign
 in, allow Funnel once. The first time, the address can take up to 10 minutes
 to work (public DNS). Funnel is a beta feature with bandwidth limits.
