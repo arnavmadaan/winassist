@@ -534,7 +534,7 @@ impl TypedTool for WindowFocus {
 pub struct WindowWaitArgs {
     /// Part of the app's process name or window title, e.g. "notepad" or "Invoice".
     pub text: String,
-    /// Seconds to wait (default 10, max 30).
+    /// Seconds to wait (default 20, max 30).
     pub timeout_secs: Option<u64>,
 }
 
@@ -557,7 +557,7 @@ impl TypedTool for WindowWait {
     async fn run(&self, a: WindowWaitArgs, ctx: &ToolContext) -> Result<Value, ToolError> {
         let b = backend(ctx)?;
         let want = a.text.trim().to_lowercase();
-        let secs = a.timeout_secs.unwrap_or(10).clamp(1, 30);
+        let secs = a.timeout_secs.unwrap_or(20).clamp(1, 30);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
         loop {
             check_stop(ctx)?;

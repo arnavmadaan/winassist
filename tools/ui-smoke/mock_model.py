@@ -65,7 +65,7 @@ def control(msgs):
             box = {"points": [{"x": 25, "y": 30}, {"x": 60, "y": 70}]}
             return dict(box, ref=max(areas)[1]) if areas else dict(box, units="percent")
         shape = lambda: {"ref": (last.get("results", "e0").split() or ["e0"])[0]}
-        plan = [("app_open", lambda: {"target": "mspaint"}), ("window_wait", lambda: {"text": "paint"}),
+        plan = [("app_open", lambda: {"target": "mspaint"}), ("window_wait", lambda: {"text": "paint", "timeout_secs": 30}),
                 ("screen_find", lambda: {"text": "Rectangle"}), ("ui_click", shape),
                 ("screen_snapshot", lambda: {}), ("input_drag", canvas)]
         end = "I drew a rectangle in Paint."
