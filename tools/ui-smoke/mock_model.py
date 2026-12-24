@@ -1,5 +1,15 @@
 # Scripted stand-in for an OpenAI-compatible model, used only to drive the UI in screenshots.
-import json, http.server, datetime, math
+import json, http.server, datetime, math, os, sys, re, base64
+# What control() decided and the pictures it was sent, to look into a failed run.
+SHOWN = os.environ.get("MOCK_PICTURES")
+def note(name, args, last):
+    print(name, json.dumps(args), file=sys.stderr)
+    print("  after:", str(last.get("results") or last.get("outline") or last)[:3000], file=sys.stderr, flush=True)
+def keep_picture(raw):
+    urls = re.findall(r"data:image/(\w+);base64,([A-Za-z0-9+/=]+)", raw)
+    if SHOWN and urls:
+        with open(os.path.join(SHOWN, "model-saw-%s.%s" % (datetime.datetime.now().strftime("%H%M%S"), urls[-1][0])), "wb") as f:
+            f.write(base64.b64decode(urls[-1][1]))
 def call(name, args):
     return {"role": "assistant", "content": None, "tool_calls": [{"id": "c%d" % datetime.datetime.now().microsecond, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
 def reply(text):
@@ -71,12 +81,16 @@ def control(msgs):
     else:
         return None
     if len(done) == len(plan):
+        note("done", {}, last)
         return reply(end)
-    name, args = plan[len(done)]
-    return call(name, args())
+    name, args = plan[len(done)][0], plan[len(done)][1]()
+    note(name, args, last)
+    return call(name, args)
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        raw = self.rfile.read(int(self.headers['Content-Length'])).decode()
+        body = json.loads(raw)
+        keep_picture(raw)
         # Pictures arrive in a message of their own, right after the tool result.
         msgs = [m for m in body["messages"] if "[Screenshot from tool call" not in str(m.get("content"))]
         last = msgs[-1]

@@ -106,6 +106,7 @@ $started = @()
 $app = $null
 try {
   $started += Take 32
+  $env:MOCK_PICTURES = (Resolve-Path $Out).Path
   $started += Start-Process python -ArgumentList "tools\ui-smoke\mock_model.py" -PassThru -WindowStyle Hidden -RedirectStandardError "$Out\model.txt"
   Start-Sleep -Seconds 2
   $app = Start-Process $Exe -PassThru; Start-Sleep -Seconds 6
@@ -126,6 +127,7 @@ try {
     Press (Named "Allow" 5)
   }
   Start-Sleep -Seconds 4
+  $null = Shot "paint-2-done"
   Says
   $null = $wsh.AppActivate("WinAssist"); Start-Sleep -Milliseconds 700
   $null = Shot "paint-2-chat"
