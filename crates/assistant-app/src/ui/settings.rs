@@ -1,30 +1,28 @@
 //! The Settings screen and the "Pair a phone" dialog.
 
-use super::chat::{FOOT, HEAD, header, heading};
+use super::chat::HEAD;
 use super::*;
 use crate::release_ui;
-use crate::theme::{self, Arrow, Kind, PAD, WALL, pal};
-use eframe::egui::{FontId, Frame, Margin, Rect, Sense, Vec2, pos2, vec2};
+use crate::theme::{self, BLUE, Icon, Kind, pal};
+use eframe::egui::{Frame, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Tab {
     #[default]
     Model,
     Voice,
-    Safety,
-    Folders,
+    PopUp,
     Phone,
-    OnScreen,
+    Safety,
     General,
 }
 
-const TABS: [(Tab, &str); 7] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Model, "Model"),
     (Tab::Voice, "Voice"),
-    (Tab::Safety, "Safety"),
-    (Tab::Folders, "Folders"),
+    (Tab::PopUp, "Pop-up"),
     (Tab::Phone, "Phone"),
-    (Tab::OnScreen, "On-screen"),
+    (Tab::Safety, "Safety"),
     (Tab::General, "General"),
 ];
 
@@ -36,50 +34,42 @@ fn dirty(d: &SettingsDraft, cfg: &Config) -> bool {
         || serde_json::to_value(&d.cfg).ok() != serde_json::to_value(cfg).ok()
 }
 
-/// Height of a tab, with its wall.
-const TAB: f32 = 58.0;
-
-fn tab_button(ui: &mut egui::Ui, name: &str, on: bool, size: f32, tall: f32) -> egui::Response {
+fn tab_button(ui: &mut egui::Ui, name: &str, on: bool) -> bool {
     let p = pal(ui);
-    let w = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(vec2(w, tall), Sense::click());
-    theme::hline(ui, rect.x_range(), rect.bottom());
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let over = r.hovered() || r.has_focus();
-    let ink = match (on, over) {
-        (true, _) => {
-            theme::slab(ui.painter(), rect, p.ink);
-            p.on_ink
-        }
-        (_, true) => {
-            theme::slab(ui.painter(), rect, theme::COBALT);
-            Color32::WHITE
-        }
-        _ => p.ink,
+    if on || over {
+        let fill = if on { p.surface } else { p.hover };
+        ui.painter().rect_filled(rect, 11.0, fill);
+    }
+    let (font, ink) = if on {
+        (theme::semi(16.0), p.ink)
+    } else {
+        (theme::regular(16.0), p.muted)
     };
-    let left = if size > 15.0 { PAD } else { 10.0 };
     ui.painter().text(
-        rect.left_center() + vec2(left, -1.0),
+        rect.left_center() + vec2(14.0, 0.0),
         egui::Align2::LEFT_CENTER,
         name,
-        theme::display(size),
+        font,
         ink,
     );
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
-    r
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// A password field with a save button beside it. True when it was pressed.
 fn key_field(ui: &mut egui::Ui, value: &mut String, hint: &str, save: &str) -> bool {
     ui.horizontal(|ui| {
-        let w = ui.available_width() - 118.0;
+        let button = theme::button_width(ui, save);
+        let w = ui.available_width() - button - 8.0;
         ui.add(
             theme::text_box(value)
                 .password(true)
                 .hint_text(hint)
                 .desired_width(w),
         );
-        theme::button_sized(ui, save, Kind::Ink, vec2(110.0, 38.0)).clicked()
-            && !value.trim().is_empty()
+        theme::button(ui, save, Kind::Secondary).clicked() && !value.trim().is_empty()
     })
     .inner
 }
@@ -95,75 +85,91 @@ impl App {
             return;
         };
         let changed = dirty(&d, &self.cfg);
-        let bare = || theme::bare(0, 0);
+        let bare = || Frame::NONE;
         egui::Panel::top("settings-top")
             .show_separator_line(false)
             .frame(bare())
             .show(ui, |ui| {
-                let bar = header(ui);
-                let corner = Rect::from_min_size(bar.min, Vec2::splat(HEAD));
-                if theme::sign(ui, corner, Arrow::Left, "Back to chat", Kind::Ink).clicked() {
-                    open = false;
-                }
-                heading(ui, bar.with_min_x(corner.right()), "Settings", p.ink);
-            });
-        egui::Panel::bottom("settings-save")
-            .show_separator_line(false)
-            .frame(bare())
-            .show(ui, |ui| {
-                let size = vec2(ui.available_width(), FOOT);
-                let (mut bar, _) = ui.allocate_exact_size(size, Sense::hover());
-                theme::slab(ui.painter(), bar, p.ink);
-                let mut cut = |bar: &mut Rect, w: f32, label: &str, kind| {
-                    let rect = bar.with_min_x(bar.right() - w);
-                    bar.max.x -= w + WALL;
-                    ui.painter().rect_filled(
-                        bar.with_min_x(bar.right()).with_max_x(rect.left()),
-                        0.0,
-                        p.muted_on_ink.gamma_multiply(0.5),
-                    );
-                    theme::block(ui, rect, label, kind, theme::semi(17.0)).clicked()
-                };
-                let kind = if changed { Kind::Primary } else { Kind::Ink };
-                save = cut(&mut bar, 156.0, "Save settings", kind);
-                if changed && cut(&mut bar, 100.0, "Discard", Kind::Ink) {
-                    open = false;
-                }
-                let text = match (d.status.is_empty(), changed) {
-                    (true, true) => "Not saved yet",
-                    (true, false) => "Nothing changed yet",
-                    _ => &d.status,
-                };
-                let ink = if changed { p.on_ink } else { p.muted_on_ink };
-                let g = ui.painter().layout(
-                    text.into(),
-                    theme::semi(15.0),
-                    ink,
-                    bar.width() - PAD - 10.0,
+                let size = vec2(ui.available_width(), HEAD);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let at = Rect::from_center_size(
+                    pos2(rect.left() + 32.0, rect.center().y),
+                    Vec2::splat(36.0),
                 );
-                let at = pos2(bar.left() + PAD, bar.center().y - g.size().y / 2.0);
-                ui.painter().with_clip_rect(bar).galley(at, g, ink);
+                if theme::round(ui, at, Icon::Back, "Back to chat", Kind::Quiet).clicked() {
+                    open = false;
+                }
+                ui.painter().text(
+                    pos2(at.right() + 8.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Settings",
+                    theme::semi(17.0),
+                    p.ink,
+                );
             });
-        // Narrow windows get narrower tabs and a thinner wall.
-        let (tabs, size, wall) = if ui.available_width() > 500.0 {
-            (176.0, 18.0, 17.0)
-        } else {
-            (104.0, 13.5, 6.0)
-        };
+        // The bar is only here when there is something to save.
+        if changed || !d.status.is_empty() {
+            egui::Panel::bottom("settings-save")
+                .show_separator_line(false)
+                .frame(bare())
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    if !changed {
+                        theme::column(ui, |ui| {
+                            ui.add_space(8.0);
+                            ui.label(&d.status);
+                            ui.add_space(16.0);
+                        });
+                        return;
+                    }
+                    theme::bar(ui, BLUE, |ui| {
+                        let size = vec2(ui.available_width(), 64.0);
+                        let (mut bar, _) = ui.allocate_exact_size(size, Sense::hover());
+                        bar = bar.shrink2(vec2(12.0, 11.0));
+                        let mut press = |label: &str, kind| {
+                            let w = theme::button_width(ui, label) + 10.0;
+                            let rect = bar.with_min_x(bar.right() - w);
+                            bar.max.x -= w + 8.0;
+                            theme::button_at(ui, rect, label, kind, theme::semi(16.0)).clicked()
+                        };
+                        save = press("Save", Kind::OnBar);
+                        if press("Discard", Kind::OnBarQuiet) {
+                            open = false;
+                        }
+                        let text = if d.status.is_empty() {
+                            "Save your changes?"
+                        } else {
+                            &d.status
+                        };
+                        let room = bar.width() - 20.0;
+                        let g = ui.painter().layout(
+                            text.into(),
+                            theme::regular(16.0),
+                            Color32::WHITE,
+                            room,
+                        );
+                        let at = pos2(bar.left() + 10.0, bar.center().y - g.size().y / 2.0);
+                        ui.painter().galley(at, g, Color32::WHITE);
+                    });
+                });
+        }
+        // Narrow windows get narrower tabs.
+        let wide = ui.available_width() > 500.0;
+        let (tabs, gap) = if wide { (140.0, 26.0) } else { (100.0, 14.0) };
         egui::Panel::left("settings-tabs")
             .resizable(false)
             .show_separator_line(false)
-            .exact_size(tabs + wall)
-            .frame(bare())
+            .exact_size(tabs + 14.0 + gap)
+            .frame(Frame::new().inner_margin(Margin {
+                left: 14,
+                right: gap as i8,
+                top: 6,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
-                let all = ui.max_rect();
-                ui.painter()
-                    .rect_filled(all.with_min_x(all.right() - wall), 0.0, p.ink);
-                ui.set_max_width(tabs);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let tall = TAB.min(all.height() / TABS.len() as f32);
+                ui.spacing_mut().item_spacing.y = 2.0;
                 for (tab, name) in TABS {
-                    if tab_button(ui, name, d.tab == tab, size, tall).clicked() {
+                    if tab_button(ui, name, d.tab == tab) {
                         d.tab = tab;
                         d.status.clear();
                     }
@@ -174,24 +180,25 @@ impl App {
                 .id_salt(d.tab as u8)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    // A readable width; past it the wall is bare.
-                    const WIDE: f32 = 640.0;
-                    let all = ui.available_width();
-                    let view = ui.clip_rect();
-                    if all > WIDE + 60.0 {
-                        theme::vline(ui, view.left() + WIDE, view.y_range());
-                    }
-                    ui.set_max_width(all.min(WIDE));
+                    // A readable width.
+                    ui.set_max_width(ui.available_width().min(560.0));
                     Frame::new()
-                        .inner_margin(Margin::symmetric(PAD as i8, 6))
-                        .show(ui, |ui| match d.tab {
-                            Tab::Model => model(ui, &mut d),
-                            Tab::Voice => voice(ui, &mut d),
-                            Tab::Safety => self.safety(ui, &mut d),
-                            Tab::Folders => folders(ui, &mut d),
-                            Tab::Phone => pair_clicked = self.phone(ui, &mut d),
-                            Tab::OnScreen => self.on_screen(ui, &mut d),
-                            Tab::General => self.general(ui, &mut d),
+                        .inner_margin(Margin {
+                            left: 0,
+                            right: 24,
+                            top: 10,
+                            bottom: 0,
+                        })
+                        .show(ui, |ui| {
+                            // Each tab remembers its own unfolded parts.
+                            ui.push_id(d.tab as u8, |ui| match d.tab {
+                                Tab::Model => self.model(ui, &mut d),
+                                Tab::Voice => voice(ui, &mut d),
+                                Tab::PopUp => self.on_screen(ui, &mut d),
+                                Tab::Phone => pair_clicked = self.phone(ui, &mut d),
+                                Tab::Safety => self.safety(ui, &mut d),
+                                Tab::General => self.general(ui, &mut d),
+                            });
                         });
                 });
         });
@@ -306,6 +313,19 @@ impl App {
         }
     }
 
+    fn model(&self, ui: &mut egui::Ui, d: &mut SettingsDraft) {
+        model(ui, d);
+        if self.tokens != (0, 0) {
+            ui.add_space(12.0);
+            let (read, written) = self.tokens;
+            theme::note(
+                ui,
+                format!("Used since you opened WinAssist: {read} tokens read, {written} written."),
+            );
+        }
+        ui.add_space(20.0);
+    }
+
     fn safety(&self, ui: &mut egui::Ui, d: &mut SettingsDraft) {
         theme::group(ui, "When to ask you first", |ui| {
             let c = &mut d.cfg.policy.confirm;
@@ -324,7 +344,8 @@ impl App {
                 "Anything that changes the PC, even small settings.",
             );
         });
-        theme::group(ui, "Tools", |ui| {
+        folders(ui, d);
+        theme::more(ui, "What it can do", pal(ui).accent, |ui| {
             theme::loose(ui, |ui| {
                 theme::note(ui, "Turn off anything WinAssist should never do.")
             });
@@ -338,6 +359,7 @@ impl App {
                 }
             }
         });
+        ui.add_space(20.0);
     }
 
     fn phone(&self, ui: &mut egui::Ui, d: &mut SettingsDraft) -> bool {
@@ -353,13 +375,7 @@ impl App {
             theme::loose(ui, |ui| {
                 release_ui::phone_status(ui, &state, self.remote.phones_connected());
                 ui.add_enabled_ui(state.url().is_some(), |ui| {
-                    pair = theme::button_sized(
-                        ui,
-                        "Pair a phone",
-                        Kind::Primary,
-                        vec2(ui.available_width(), 46.0),
-                    )
-                    .clicked();
+                    pair = theme::button(ui, "Pair a phone", Kind::Primary).clicked();
                 });
             });
             for dev in self.remote.devices() {
@@ -395,7 +411,7 @@ impl App {
                     "For anything requested from a phone.",
                 );
             });
-            theme::group(ui, "Address", |ui| {
+            theme::more(ui, "Address and port", pal(ui).accent, |ui| {
                 release_ui::phone_address(ui, &mut d.cfg.remote, &mut d.token_input);
                 theme::loose(ui, |ui| {
                     theme::field(ui, "Port");
@@ -405,6 +421,7 @@ impl App {
                     );
                 });
             });
+            ui.add_space(20.0);
         });
         pair
     }
@@ -435,28 +452,29 @@ impl App {
                 ui,
                 &mut o.auto_attach_selection,
                 "Selected text",
-                "Read when the pop-up opens.",
-            );
-            theme::switch(
-                ui,
-                &mut o.clipboard_fallback,
-                "Copy it if needed",
-                "Uses Ctrl+C where an app can't be read, then restores your clipboard.",
+                "When the pop-up opens.",
             );
             theme::switch(
                 ui,
                 &mut o.auto_attach_window,
                 "The whole window",
-                "Attach an outline of it every time.",
+                "Every time, as an outline.",
             );
             theme::switch(
                 ui,
                 &mut o.allow_screenshots,
                 "Screenshots",
-                "Asks once per session.",
+                "Asks you first, once per session.",
             );
         });
-        theme::group(ui, "What it does", |ui| {
+        theme::more(ui, "More options", pal(ui).accent, |ui| {
+            ui.add_space(4.0);
+            theme::switch(
+                ui,
+                &mut o.clipboard_fallback,
+                "Copy text an app won't share",
+                "With Ctrl+C. Your clipboard is put back afterwards.",
+            );
             theme::switch(
                 ui,
                 &mut o.screen_tools_in_chat,
@@ -481,32 +499,34 @@ impl App {
                     ],
                 );
             });
+            ui.add_space(16.0);
+            theme::group(ui, "Private apps", |ui| {
+                theme::loose(ui, |ui| {
+                    theme::note(
+                        ui,
+                        "Never read or controlled. One .exe on each line; * matches anything.",
+                    );
+                    let mut blocked = o.blocked_apps.join("\n");
+                    if ui
+                        .add(
+                            TextEdit::multiline(&mut blocked)
+                                .margin(Margin::symmetric(12, 10))
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .changed()
+                    {
+                        o.blocked_apps = blocked
+                            .lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty())
+                            .map(String::from)
+                            .collect();
+                    }
+                })
+            });
         });
-        theme::group(ui, "Private apps", |ui| {
-            theme::loose(ui, |ui| {
-                theme::note(
-                    ui,
-                    "Never read or controlled. One .exe per line; * matches anything.",
-                );
-                let mut blocked = o.blocked_apps.join("\n");
-                if ui
-                    .add(
-                        TextEdit::multiline(&mut blocked)
-                            .margin(Margin::symmetric(12, 9))
-                            .desired_rows(4)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    o.blocked_apps = blocked
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(String::from)
-                        .collect();
-                }
-            })
-        });
+        ui.add_space(20.0);
     }
 
     fn general(&self, ui: &mut egui::Ui, d: &mut SettingsDraft) {
@@ -523,7 +543,7 @@ impl App {
                 );
             })
         });
-        theme::group(ui, "Running", |ui| {
+        theme::group(ui, "In the background", |ui| {
             theme::switch(
                 ui,
                 &mut d.cfg.close_to_tray,
@@ -553,72 +573,46 @@ impl App {
         let mut allow = self.cfg.remote.allow_control;
         let mut toggled = false;
         let win = ctx.content_rect();
-        let paint = theme::palette(ctx.global_style().visuals.dark_mode).bg;
-        let modal = theme::rise(ctx, "winassist-pair", paint, None, |ui| {
-            let ink = pal(ui).ink;
-            ui.add_space(WALL);
-            let mut bar = header(ui);
-            if theme::cell(ui, &mut bar, "Close", Kind::Secondary, theme::semi(14.5)).clicked() {
-                open = false;
-            }
-            heading(ui, bar, "Pair a phone", ink);
+        let modal = theme::dock(ctx, "winassist-pair", BLUE, |ui| {
+            let big = |t: &str| RichText::new(t).font(theme::semi(22.0));
             let link = match &p.link {
                 Ok(link) if !used => link,
                 other => {
-                    Frame::new()
-                        .inner_margin(Margin::symmetric(PAD as i8, 22))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 8.0;
-                            match other {
-                                Err(e) => theme::message(ui, pal(ui).danger, e),
-                                Ok(_) => {
-                                    let done = "Done: the code was used or has expired.";
-                                    ui.label(RichText::new(done).font(theme::display(22.0)));
-                                    ui.label("Paired phones are listed in Settings › Phone, where you can remove them.");
-                                }
-                            }
-                        });
+                    match other {
+                        Err(e) => {
+                            ui.label(big("That didn't work"));
+                            ui.label(e);
+                        }
+                        Ok(_) => {
+                            ui.label(big("Done"));
+                            ui.label("The code was used or has expired. Paired phones are listed in Settings › Phone, where you can remove them.");
+                        }
+                    }
+                    ui.add_space(8.0);
+                    open &= !theme::button(ui, "Close", Kind::OnBar).clicked();
                     return;
                 }
             };
+            ui.label(big("Point your phone's camera here"));
+            ui.label("Open the link it finds. It works once, for 5 minutes. Only share it with your own phone.");
+            ui.add_space(8.0);
             // White in both themes: cameras need the contrast.
-            let side = 264.0f32.min(win.height() - 260.0).max(180.0);
-            let (row, _) = ui.allocate_exact_size(vec2(win.width(), side), Sense::hover());
+            let side = 250.0f32.min(win.height() - 330.0).max(170.0);
+            let size = vec2(ui.available_width(), side);
+            let (row, _) = ui.allocate_exact_size(size, Sense::hover());
             let code = Rect::from_min_size(row.min, Vec2::splat(side));
-            ui.painter().rect_filled(code, 0.0, Color32::WHITE);
+            ui.painter().rect_filled(code, 16.0, Color32::WHITE);
             if let Some(t) = &p.qr {
-                egui::Image::new(t).paint_at(ui, code.shrink(8.0));
+                egui::Image::new(t).paint_at(ui, code.shrink(10.0));
             }
-            theme::vline(ui, code.right(), row.y_range());
-            theme::hline(ui, row.x_range(), row.bottom() + WALL);
-            let text = Rect::from_min_max(
-                pos2(code.right() + WALL + 16.0, row.top() + 14.0),
-                row.max - vec2(PAD, 10.0),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
-                let space = vec2(text.width(), text.height() * 0.58);
-                let g = theme::pour(ui, "Point your phone's camera here", space, (18.0, 46.0));
-                ui.add(egui::Label::new(g).selectable(false));
-                theme::note(ui, "Open the link it finds. It works once, for 5 minutes. Only share it with your own phone.");
-            });
-            ui.advance_cursor_after_rect(row);
-            ui.add_space(WALL);
-            Frame::new()
-                .inner_margin(Margin::symmetric(PAD as i8, 0))
-                .show(ui, |ui| {
-                    toggled = theme::switch(
-                        ui,
-                        &mut allow,
-                        "Let my phones control this PC",
-                        "Mouse, keyboard and apps.",
-                    )
-                    .changed();
-                });
-            let (rect, _) = ui.allocate_exact_size(vec2(win.width(), 62.0), Sense::hover());
-            if theme::block(ui, rect, "Copy link", Kind::Primary, theme::display(20.0)).clicked() {
-                ui.ctx().copy_text(link.clone());
+            ui.add_space(10.0);
+            toggled = theme::small_switch(ui, &mut allow, "Let my phones control this PC")
+                .on_hover_text("Mouse, keyboard and apps")
+                .changed();
+            match theme::two_answers(ui, "Close", "Copy link") {
+                Some(true) => ui.ctx().copy_text(link.clone()),
+                Some(false) => open = false,
+                None => {}
             }
         });
         open &= !modal.should_close();
@@ -657,23 +651,11 @@ fn model(ui: &mut egui::Ui, d: &mut SettingsDraft) {
     let stored = secrets::get(d.cfg.provider.kind);
     let kind = d.cfg.provider.kind;
     if stored.is_none() && kind != ProviderKind::Custom {
-        let w = ui.available_width();
-        let title = theme::pour(ui, "One key and you're set", vec2(w, 110.0), (24.0, 48.0));
-        let why = "WinAssist thinks with a model you pick. Paste an API key below; it is only saved on this PC.";
-        let why = ui
-            .painter()
-            .layout(why.into(), theme::semi(15.0), Color32::WHITE, w);
-        let th = title.size().y;
-        let size = vec2(w, th + why.size().y + 44.0);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let slab = rect.expand2(vec2(PAD, 0.0)).with_min_y(rect.top() - 6.0);
-        theme::slab(ui.painter(), slab, theme::COBALT);
-        ui.painter()
-            .galley(rect.min + vec2(0.0, 12.0), title, Color32::WHITE);
-        ui.painter()
-            .galley(rect.min + vec2(0.0, th + 24.0), why, Color32::WHITE);
+        ui.label(RichText::new("One key and you're set").font(theme::semi(26.0)));
+        ui.label("WinAssist thinks with a model you pick. Paste its API key below. It is only saved on this PC.");
+        ui.add_space(24.0);
     }
-    theme::group(ui, "Provider", |ui| {
+    theme::group(ui, "Who does the thinking", |ui| {
         for k in ProviderKind::ALL {
             theme::choice(ui, &mut d.cfg.provider.kind, k, k.label(), "");
         }
@@ -719,38 +701,50 @@ fn model(ui: &mut egui::Ui, d: &mut SettingsDraft) {
             }
         });
     });
+    let address = |ui: &mut egui::Ui, d: &mut SettingsDraft| {
+        theme::field(ui, "Address");
+        ui.add(theme::text_box(&mut d.cfg.provider.base_url));
+    };
     theme::group(ui, "Model", |ui| {
         theme::loose(ui, |ui| {
-            ui.add(theme::text_box(&mut d.cfg.provider.model));
-            if !d.cfg.provider.kind.suggested_models().is_empty() {
+            let all = d.cfg.provider.kind.suggested_models();
+            if all.len() > 1 {
                 let now = d.cfg.provider.model.clone();
                 let mut pick: &str = &now;
-                let all = d.cfg.provider.kind.suggested_models();
                 let all: Vec<_> = all.iter().map(|m| (*m, *m)).collect();
                 theme::segmented(ui, &mut pick, &all);
                 if pick != now {
                     d.cfg.provider.model = pick.to_string();
                 }
             }
-            theme::field(ui, "Reasoning");
+            ui.add(theme::text_box(&mut d.cfg.provider.model));
+            if d.cfg.provider.kind == ProviderKind::Custom {
+                address(ui, d);
+            }
+        })
+    });
+    theme::more(ui, "More options", pal(ui).accent, |ui| {
+        theme::loose(ui, |ui| {
+            theme::field(ui, "Think before answering");
             theme::segmented(
                 ui,
                 &mut d.cfg.provider.reasoning,
                 &[
                     (Reasoning::Off, "Off (fastest)"),
-                    (Reasoning::Low, "Low"),
-                    (Reasoning::High, "High"),
+                    (Reasoning::Low, "A little"),
+                    (Reasoning::High, "A lot"),
                 ],
             );
-            theme::field(ui, "Base URL");
-            ui.add(theme::text_box(&mut d.cfg.provider.base_url).font(FontId::proportional(14.0)));
+            if d.cfg.provider.kind != ProviderKind::Custom {
+                address(ui, d);
+            }
         })
     });
 }
 
 fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
     let p = pal(ui);
-    theme::group(ui, "Speech recognition", |ui| {
+    theme::group(ui, "Who turns speech into text", |ui| {
         let before = d.cfg.voice.service;
         for s in SpeechService::ALL {
             theme::choice(ui, &mut d.cfg.voice.service, s, s.label(), "");
@@ -776,7 +770,16 @@ fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
                     p.ok,
                     &format!("Ready: recordings go to {}.", t.service.label()),
                 ),
-                Err(e) => theme::message(ui, p.warn, &e),
+                // Worded for the chat; here the reader is already in the right place.
+                Err(e) => theme::message(
+                    ui,
+                    p.warn,
+                    &e.replace(
+                        "Add one in Settings > Voice",
+                        "Choose one above to add its key",
+                    )
+                    .replace(" in Settings > Voice", ""),
+                ),
             }
             if service == SpeechService::Custom {
                 theme::field(ui, "Address");
@@ -822,18 +825,10 @@ fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
 }
 
 fn folders(ui: &mut egui::Ui, d: &mut SettingsDraft) {
-    theme::group(ui, "Allowed folders", |ui| {
+    theme::group(ui, "Folders it may use", |ui| {
         theme::loose(ui, |ui| {
-            theme::note(
-                ui,
-                "File tools can only read and change things inside these folders.",
-            )
+            theme::note(ui, "It can't open or change files anywhere else.")
         });
-        theme::hline(
-            ui,
-            ui.max_rect().expand2(vec2(PAD, 0.0)).x_range(),
-            ui.cursor().top(),
-        );
         let mut remove = None;
         for (i, r) in d.cfg.allowed_roots.iter().enumerate() {
             ui.push_id(i, |ui| {
@@ -847,13 +842,13 @@ fn folders(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         }
         theme::loose(ui, |ui| {
             ui.horizontal(|ui| {
-                let w = ui.available_width() - 128.0;
+                let w = ui.available_width() - theme::button_width(ui, "Add folder") - 8.0;
                 ui.add(
                     theme::text_box(&mut d.new_root)
                         .hint_text("C:\\Users\\you\\Documents")
                         .desired_width(w),
                 );
-                if theme::button_sized(ui, "Add folder", Kind::Ink, vec2(120.0, 38.0)).clicked() {
+                if theme::button(ui, "Add folder", Kind::Secondary).clicked() {
                     let path = PathBuf::from(d.new_root.trim());
                     if path.is_dir() {
                         d.cfg.allowed_roots.push(path);

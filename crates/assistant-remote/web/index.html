@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#c4c1b9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#282725" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>WinAssist</title>
@@ -19,14 +19,14 @@
   <span id="dot" class="dot off" aria-hidden="true"></span>
   <span id="pcname">WinAssist</span>
   <button id="screenBtn" disabled>Screen</button>
-  <button id="newBtn" title="New chat" aria-label="New chat" disabled>New</button>
+  <button id="newBtn" title="New chat" aria-label="New chat" disabled>New chat</button>
   <button id="setBtn" disabled>Settings</button>
 </header>
 
 <main id="chat" aria-live="polite"></main>
 <section id="hero">
-  <p>Ask for anything, or open the live screen to do it yourself.</p>
-  <h1>What should your PC do?</h1>
+  <h1>What can I do for you?</h1>
+  <p>Your PC does it. Open Screen to watch, or to use it yourself.</p>
   <div class="ideas">
     <button class="idea">What's using the most memory?</button>
     <button class="idea">Switch to dark mode</button>
@@ -47,7 +47,7 @@
   <button id="voiceCancel">Cancel</button>
 </div>
 <footer id="composer">
-  <div class="box"><textarea id="input" rows="1" placeholder="Tell it what to do" disabled></textarea>
+  <div class="box"><textarea id="input" rows="1" placeholder="Tell me what to do" disabled></textarea>
   <button id="micBtn" class="mic" aria-label="Speak" disabled></button>
   <button id="sendBtn" class="send" disabled>Send</button></div>
 </footer>
@@ -67,7 +67,7 @@
     <button id="modeSky" class="tab" role="tab">Sky</button>
   </div>
   <div id="askPane" class="toolpane">
-    <div class="box"><textarea id="taskInput" rows="1" placeholder="Tell it what to do"></textarea><button id="taskMic" class="mic" aria-label="Speak"></button><button id="taskGo" class="send">Go</button></div>
+    <div class="box"><textarea id="taskInput" rows="1" placeholder="Tell me what to do"></textarea><button id="taskMic" class="mic" aria-label="Speak"></button><button id="taskGo" class="send">Go</button></div>
   </div>
   <div id="keys" class="toolpane hidden">
     <div class="muted" id="touchHint">Tap to click, hold for right-click, swipe to scroll, hold and move to drag, pinch to zoom.</div>
@@ -93,7 +93,7 @@
     <div id="skyDone" class="inline hidden"><button id="skyReplace" class="primary">Replace on the PC</button><button id="skyUndo">Undo</button></div>
     <div id="skyNote" class="status"></div>
   </div>
-  <div id="controlOff" class="toolpane muted hidden">To use this, turn on <b>Allow paired phones to control this PC</b> in WinAssist → Settings → Phone on the PC.</div>
+  <div id="controlOff" class="toolpane muted hidden">To use this, turn on <b>Control this PC</b> in WinAssist → Settings → Phone on the PC.</div>
 </section>
 
 <section id="settings" class="hidden">
@@ -156,12 +156,14 @@
   </div>
   <div id="appPane" class="pane hidden">
     <div class="card">
-      <h2>Model provider</h2>
+      <h2>Model</h2>
       <div class="field"><span>Provider</span><select id="cfgKind"></select></div>
       <div class="field col"><span>Model</span><input id="cfgModel" list="cfgModels" autocomplete="off"><datalist id="cfgModels"></datalist></div>
-      <div class="field col"><span>Base URL</span><input id="cfgUrl" autocomplete="off" inputmode="url"></div>
-      <div class="field"><span>Reasoning</span><select id="cfgReason"><option value="off">Off (fastest)</option><option value="low">Low</option><option value="high">High</option></select></div>
       <div class="field col"><span>API key <b id="cfgKeyState"></b></span><input id="cfgKey" type="password" placeholder="Paste a new key to replace it" autocomplete="off"></div>
+      <details><summary>More options</summary>
+        <div class="field"><span>Think before answering</span><select id="cfgReason"><option value="off">Off (fastest)</option><option value="low">A little</option><option value="high">A lot</option></select></div>
+        <div class="field col"><span>Address</span><input id="cfgUrl" autocomplete="off" inputmode="url"></div>
+      </details>
     </div>
     <div class="card">
       <h2>Voice</h2>
@@ -174,16 +176,16 @@
       <h2>Safety</h2>
       <label class="field"><span>Ask before risky actions only</span><input type="radio" name="confirm" value="dangerous_only" id="cfgDanger"></label>
       <label class="field"><span>Ask before every change</span><input type="radio" name="confirm" value="all_changes" id="cfgAll"></label>
-      <details><summary>Enabled tools</summary><div id="cfgTools" class="list"></div></details>
+      <details><summary>What it can do</summary><div id="cfgTools" class="list"></div></details>
     </div>
     <div class="card">
-      <h2>Allowed folders</h2>
+      <h2>Folders it may use</h2>
       <div class="muted">File tools can only read and change things inside these folders on the PC.</div>
       <div id="cfgRoots" class="list"></div>
       <div class="inline"><input id="cfgNewRoot" placeholder="C:\Users\you\Documents" autocomplete="off"><button id="cfgAddRoot">Add</button></div>
     </div>
     <div class="card">
-      <h2>Running</h2>
+      <h2>In the background</h2>
       <label class="field"><span>Keep running in the tray when the window is closed</span><input type="checkbox" id="cfgTray"></label>
       <label class="field"><span>Start WinAssist when I sign in</span><input type="checkbox" id="cfgLogin"></label>
     </div>
@@ -192,7 +194,7 @@
       <div class="muted" id="cfgRemote"></div>
       <div class="muted">For safety these can only be changed on the PC.</div>
     </div>
-    <div class="savebar"><button id="cfgSave" class="primary">Save settings</button><span id="cfgStatus" class="muted"></span></div>
+    <div class="savebar"><button id="cfgSave" class="primary">Save</button><span id="cfgStatus" class="muted"></span></div>
   </div>
 </section>
 

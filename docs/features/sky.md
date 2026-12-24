@@ -20,13 +20,13 @@ background research is in [research/sky.md](../research/sky.md).
 | Undo a replacement | **Undo** in the overlay (sends Ctrl+Z to the app), or Ctrl+Z yourself: Replace gives the app focus back, which usually closes the overlay |
 | Ask about the selection | Type a question and press Enter. With text selected and **Let it use the app** off, WinAssist answers or transforms; it only replaces your text if the model explicitly says so and you press Replace |
 | Have WinAssist do something in the app | Turn on **Let it use the app**, type the task ("turn on dark mode", "fill the form with …"), press Enter |
-| Stop it | **Esc** in the overlay, the red stop button, or **Ctrl+Alt+Esc** from anywhere |
+| Stop it | **Esc** in the overlay, the stop button in the bar, or **Ctrl+Alt+Esc** from anywhere |
 | Continue in the main window | **Open in chat** moves the conversation into the chat window |
 | Close | Esc (when idle), click elsewhere, or press Ctrl+Alt+Space again |
 
-The painted cells at the top show what will be sent with your prompt: the app
-(always), the selected text, and optionally the window outline (**+ Whole window**).
-Click a cell to leave it out, or to add it back.
+The line under the bar shows what will be sent with your prompt: the app
+(always), the selected text, and optionally the window outline (**Whole window**).
+A tick means it goes along; click to leave it out or add it back.
 
 ![Fix grammar result](../screenshots/sky/02-fix-grammar.png)
 
@@ -37,22 +37,26 @@ On Windows (CI, Notepad): the overlay with the selection, then Notepad after **R
 ![Agent turning on dark mode](../screenshots/sky/04-agent.png)
 ![Approval for a destructive button](../screenshots/sky/05-approval.png)
 
-## Settings (Settings → On-screen)
+## Settings (Settings → Pop-up)
 
-- **Enabled**, **Hotkey** (default `Ctrl+Alt+Space`), **Stop hotkey**
-  (default `Ctrl+Alt+Escape`). If another app owns the hotkey, the error is
-  shown here; pick another combination.
-- **Attach selection automatically** (on), **Attach window automatically** (off).
-- **Allow screenshots** (on; each session still asks once before the first one).
-- **Clipboard fallback** (on): for apps that don't expose their selection
-  through UI Automation, WinAssist presses Ctrl+C and restores your clipboard
-  right after. The copy is hidden from clipboard history and cloud sync.
-- **Pixel actions**: *Ask each time* (default), *Ask once per task*, or *Off*.
-  Pixel actions (clicking at coordinates, typing raw keys) are the fallback
-  for apps whose controls aren't exposed to UI Automation.
-- **Screen tools in main chat** (off): lets the main chat window use the
-  screen tools too.
-- **Blocked apps**: glob patterns of executables WinAssist never reads or
+- **Turn on the pop-up**, **Open it** (default `Ctrl+Alt+Space`) and **Stop
+  everything** (default `Ctrl+Alt+Escape`). If another app owns a shortcut, the
+  error is shown here; pick another combination.
+- **Selected text** (on) and **The whole window** (off): what goes along when
+  the pop-up opens.
+- **Screenshots** (on; each session still asks once before the first one).
+
+Under **More options**:
+
+- **Copy text an app won't share** (on): for apps that don't expose their
+  selection through UI Automation, WinAssist presses Ctrl+C and restores your
+  clipboard right after. The copy is hidden from clipboard history and cloud sync.
+- **Operate apps from the main chat too** (off).
+- **Think harder** (off): better at long screen tasks, but slower.
+- **Raw mouse and keyboard**: *Ask every time* (default), *Once per task*, or
+  *Off*. Clicking at coordinates and typing raw keys are the fallback for apps
+  whose controls aren't exposed to UI Automation.
+- **Private apps**: glob patterns of executables WinAssist never reads or
   touches. Password managers are blocked by default.
 
 ## How it works

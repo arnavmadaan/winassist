@@ -455,3 +455,17 @@ look stays, and so does Settings as a screen (ADR-057).
 switchboard of keys.
 **Cost:** about 370 kB of pictures and type in the exe, and pop-up tests that click by
 position had to move.
+
+## ADR-059 · One bar: a minimal look, easy to use first (2026-12-24)
+**Choice:** a neutral page with a single blue bar. You type or speak in it, and
+approvals, alarms, pairing and saving settings take its place; red is kept for
+risky approvals. Steps fold away, technical settings sit under "More options",
+and Settings has six tabs. Replaces ADR-058; `theme.rs` still owns the look.
+**Why:** the concrete look was distinctive but heavy: large type and full
+colour everywhere left no clear place to look, and every setting had the same
+weight. Things people must answer now always appear where they already look.
+**Rejected:** chat bubbles and cards (the stock look), a sidebar of past chats
+(there is only one chat), and symbols without words, except for the few
+everyone knows (microphone, send, back).
+**Cost:** pop-up tests that click by position had to move again. The exe is
+smaller: no wall texture.

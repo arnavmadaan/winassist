@@ -149,28 +149,30 @@ pub fn update_bar(ui: &mut egui::Ui, u: &Updater, busy: bool, error: &mut Option
     let State::Ready(m, _) = u.state() else {
         return false;
     };
-    let size = egui::vec2(ui.available_width(), 48.0);
-    let (mut bar, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-    theme::slab(ui.painter(), bar, theme::COBALT);
-    let (label, font) = ("Restart to update", theme::semi(15.0));
-    let w = theme::cell_width(ui, label, font.clone());
-    let press = ui
-        .add_enabled_ui(!busy, |ui| {
-            let rect = bar.with_min_x(bar.right() - w);
-            theme::block(ui, rect, label, Kind::Ink, font)
-                .on_disabled_hover_text("Waiting for the current task to finish")
-                .clicked()
+    let press = theme::column(ui, |ui| {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let button = theme::button_width(ui, "Restart to update") + 8.0;
+            let w = ui.available_width() - button;
+            ui.allocate_ui_with_layout(
+                egui::vec2(w, 38.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(w);
+                    let text = format!("WinAssist {} is ready", m.version);
+                    ui.add(egui::Label::new(text).truncate())
+                        .on_hover_text(&m.notes);
+                },
+            );
+            ui.add_enabled_ui(!busy, |ui| {
+                theme::button(ui, "Restart to update", Kind::Primary)
+                    .on_disabled_hover_text("Waiting for the current task to finish")
+                    .clicked()
+            })
+            .inner
         })
-        .inner;
-    bar.max.x -= w;
-    ui.painter().with_clip_rect(bar).text(
-        bar.left_center() + egui::vec2(theme::PAD, 0.0),
-        egui::Align2::LEFT_CENTER,
-        format!("WinAssist {} is ready.", m.version),
-        theme::semi(16.0),
-        egui::Color32::WHITE,
-    );
-    r.on_hover_text(&m.notes);
+        .inner
+    });
     if !press {
         return false;
     }

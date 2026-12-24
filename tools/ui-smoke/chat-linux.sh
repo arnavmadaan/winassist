@@ -33,9 +33,9 @@ shot 03-approval
 xdotool key --window "$W" Escape; sleep 5
 shot 04-denied
 [ -f "$H/Downloads/old-installer.exe" ] || { echo "a denied delete happened"; exit 1; }
-xdotool mousemove 526 25 click 1; sleep 1          # Settings
-for t in 1-model 2-voice 3-safety 4-folders 5-phone 6-on-screen 7-general; do
-  xdotool mousemove 60 $((20 + ${t%%-*} * 58)) click 1; sleep 0.6; shot "05-settings-$t"
+xdotool mousemove 505 22 click 1; sleep 1          # Settings
+for t in 1-model 2-voice 3-pop-up 4-phone 5-safety 6-general; do
+  xdotool mousemove 60 $((28 + ${t%%-*} * 40)) click 1; sleep 0.6; shot "05-settings-$t"
 done
 xdotool key --window "$W" Escape; sleep $((63 - 10#$(date +%S)))
 shot 06-alarm

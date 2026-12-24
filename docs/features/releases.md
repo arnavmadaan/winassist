@@ -5,7 +5,7 @@
 * WinAssist looks for a new version shortly after it starts and every 12
   hours, and downloads it in the background. A bar above the chat then offers
   **Restart to update**. Nothing is installed without that click.
-* **Settings → Updates** shows the version, has **Check for updates**, and can
+* **Settings → General → Updates** shows the version, has **Check for updates**, and can
   switch the automatic part off.
 * Settings, pairing and the start-at-login choice survive the update.
 * A copy that wasn't installed with the installer only gets a download link.
@@ -23,7 +23,7 @@
 ## Setup needed once
 
 ### Update key
-Until this is done, *Settings → Updates* says updates are not set up.
+Until this is done, *Settings → General → Updates* says updates are not set up.
 
 1. Open `tools/release/update-key.html` in a browser and press *Make a key*.
 2. Save the private key in a password manager and as the repository secret

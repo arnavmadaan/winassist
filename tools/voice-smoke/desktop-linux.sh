@@ -21,14 +21,14 @@ sleep 4
 W=$(xdotool search --name WinAssist | tail -1)
 eval "$(xdotool getwindowgeometry --shell "$W")"
 shot desktop-0-idle
-xdotool mousemove $((X + WIDTH - 108)) $((Y + HEIGHT - 38)) click 1; sleep 1.6; shot desktop-1-listening
+xdotool mousemove $((X + WIDTH - 92)) $((Y + HEIGHT - 44)) click 1; sleep 1.6; shot desktop-1-listening
 sleep 5; shot desktop-2-sent
 kill $A; wait $A 2>/dev/null || true
 WINASSIST_SUMMON_AFTER=2 "$ROOT/target/debug/winassist" & A=$!
 sleep 4
 shot overlay-0-idle
 # The overlay opens at the top left; the microphone is right of the text box.
-xdotool mousemove "${MIC_X:-456}" 34 click 1; sleep 1.6; shot overlay-1-listening
+xdotool mousemove "${MIC_X:-480}" 34 click 1; sleep 1.6; shot overlay-1-listening
 sleep 6; shot overlay-2-sent
 cat "$OUT/stt.log"; grep voice "$TMPH/.config/WinAssist/winassist.log" || true
 [ "$(grep -c HEARD "$OUT/stt.log")" = 2 ] || { echo "expected 2 recordings"; exit 1; }

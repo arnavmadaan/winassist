@@ -139,15 +139,13 @@ fn job(ui: &Ui, text: &str, size: f32, color: Color32) -> LayoutJob {
             match (bold, code) {
                 (_, true) => FontId::monospace(size - 1.5),
                 (true, _) => semi(size),
-                // Short results are set large, and large type is heavy.
-                _ if size > 20.0 => semi(size),
                 _ => FontId::proportional(size),
             },
             color,
         );
-        f.line_height = Some(size * if size > 20.0 { 1.2 } else { 1.42 });
+        f.line_height = Some((size * 1.45).round());
         if code {
-            f.background = p.field;
+            f.background = p.hover;
         }
         j.append(s, 0.0, f);
     }
@@ -156,7 +154,7 @@ fn job(ui: &Ui, text: &str, size: f32, color: Color32) -> LayoutJob {
 
 pub fn show(ui: &mut Ui, text: &str, size: f32) {
     let p = pal(ui);
-    ui.spacing_mut().item_spacing.y = 6.0;
+    ui.spacing_mut().item_spacing.y = 8.0;
     for (i, b) in blocks(text).iter().enumerate() {
         match b {
             Block::Text(t) => {
@@ -168,7 +166,7 @@ pub fn show(ui: &mut Ui, text: &str, size: f32) {
                     ui.add_space(4.0);
                 }
                 let bare = t.replace("**", "");
-                ui.label(RichText::new(bare).font(crate::theme::display(size + 2.0)));
+                ui.label(RichText::new(bare).font(semi(size + 1.5)));
             }
             Block::Item(mark, depth, t) => {
                 ui.horizontal_top(|ui| {
@@ -181,9 +179,9 @@ pub fn show(ui: &mut Ui, text: &str, size: f32) {
             }
             Block::Code(c) => {
                 Frame::new()
-                    .fill(p.field)
-                    .stroke(egui::Stroke::new(2.0, p.ink))
-                    .inner_margin(Margin::symmetric(12, 9))
+                    .fill(p.surface)
+                    .corner_radius(12.0)
+                    .inner_margin(Margin::symmetric(14, 11))
                     .show(ui, |ui| {
                         ScrollArea::horizontal()
                             .id_salt(("code", i))

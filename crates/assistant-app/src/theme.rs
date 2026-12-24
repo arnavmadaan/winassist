@@ -1,13 +1,14 @@
-//! The look of the desktop app: one wall of board-marked concrete, paint on it,
-//! and type big enough to read across the room. Nothing floats, nothing is
-//! rounded, and every control says what it does in words. The phone page uses
-//! the same values (web/style.css). See docs/features/look.md.
+//! The look of the desktop app: a quiet page and one coloured bar. You talk in
+//! the bar, and whenever WinAssist needs you the bar turns into the question,
+//! so there is one place to look. Plain text is only read; anything with a fill
+//! can be pressed or typed in. The phone page uses the same values
+//! (web/style.css). See docs/features/look.md.
 
 use assistant_core::config::Appearance;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
-    Galley, Margin, Mesh, Painter, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
+    Margin, Painter, Pos2, Rect, Response, RichText, Role, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use std::sync::Arc;
 
@@ -17,61 +18,60 @@ const fn rgb(v: u32) -> Color32 {
 
 /// One theme's colours.
 pub struct Palette {
-    /// What the wall is tinted with.
+    /// The page.
     pub bg: Color32,
-    /// Slots to type in.
-    pub field: Color32,
-    /// Text, walls between controls, and slabs of the opposite tone.
+    /// Anything that can be pressed or typed in.
+    pub surface: Color32,
+    /// The same, pointed at. Also the track behind a set of choices.
+    pub hover: Color32,
+    /// Edges of text boxes.
+    pub line: Color32,
     pub ink: Color32,
-    /// Text on an ink slab.
-    pub on_ink: Color32,
     pub muted: Color32,
-    /// Quiet text on an ink slab.
-    pub muted_on_ink: Color32,
-    /// Links and progress.
+    /// Blue that is readable as text.
     pub accent: Color32,
     pub ok: Color32,
     pub warn: Color32,
     pub danger: Color32,
 }
 
-/// Paint. Each has one job, the same in both themes. Blue: you, and the way
-/// forward. Red: risky, broken, stop. Lime: a ringing alarm.
-pub const COBALT: Color32 = rgb(0x2347FF);
-pub const CORAL: Color32 = rgb(0xF2431F);
-pub const LIME: Color32 = rgb(0xCBFF35);
-pub const INK: Color32 = rgb(0x12110F);
-pub const CHALK: Color32 = rgb(0xEDEAE3);
+/// The bar, and the one button on a page that matters most.
+pub const BLUE: Color32 = rgb(0x2347FF);
+/// The bar when it asks about something risky.
+pub const RED: Color32 = rgb(0xC92D14);
 
-/// Width of the walls between things.
-pub const WALL: f32 = 3.0;
-/// Text starts this far from the edge of a slab.
-pub const PAD: f32 = 18.0;
+/// Left and right edge of the page's text.
+pub const PAD: f32 = 28.0;
+/// Nothing gets wider than this; past it the page has wider edges.
+const COLUMN: f32 = 700.0;
+/// Space around the bar.
+const BAR_GAP: f32 = 12.0;
+pub const BAR_ROUND: u8 = 24;
 
 static DARK: Palette = Palette {
-    bg: rgb(0x2C2B29),
-    field: rgb(0x141412),
-    ink: CHALK,
-    on_ink: INK,
-    muted: rgb(0xAFAAA0),
-    muted_on_ink: rgb(0x57534C),
-    accent: rgb(0x9DADFF),
-    ok: rgb(0x8BD9A5),
-    warn: rgb(0xFFC568),
-    danger: rgb(0xFF917A),
+    bg: rgb(0x141518),
+    surface: rgb(0x24262C),
+    hover: rgb(0x31343C),
+    line: rgb(0x3D414B),
+    ink: rgb(0xF0F1F4),
+    muted: rgb(0xA0A5B1),
+    accent: rgb(0x9DB0FF),
+    ok: rgb(0x7FD6A0),
+    warn: rgb(0xF5BE62),
+    danger: rgb(0xFF907A),
 };
 
 static LIGHT: Palette = Palette {
-    bg: rgb(0xD5D2CB),
-    field: rgb(0xE9E7E1),
-    ink: INK,
-    on_ink: Color32::WHITE,
-    muted: rgb(0x45423C),
-    muted_on_ink: rgb(0xB3AFA6),
-    accent: rgb(0x1732C9),
-    ok: rgb(0x0B4F2A),
-    warn: rgb(0x653700),
-    danger: rgb(0x8F1B05),
+    bg: rgb(0xF6F7F9),
+    surface: Color32::WHITE,
+    hover: rgb(0xE6E8EE),
+    line: rgb(0xCBD0DB),
+    ink: rgb(0x15181F),
+    muted: rgb(0x5A6070),
+    accent: rgb(0x1F3FE6),
+    ok: rgb(0x12693A),
+    warn: rgb(0x7A4A00),
+    danger: rgb(0xB3260F),
 };
 
 pub fn palette(dark: bool) -> &'static Palette {
@@ -82,218 +82,39 @@ pub fn pal(ui: &Ui) -> &'static Palette {
     palette(ui.visuals().dark_mode)
 }
 
-// ------------------------------------------------------------ concrete
-
-/// The wall picture is drawn at half its pixel size.
-const TILE: f32 = 384.0;
-/// Its average brightness: what a tint really comes out as.
-#[cfg(windows)]
-fn cast(c: Color32) -> Color32 {
-    let f = |v: u8| (v as f32 * 232.0 / 255.0) as u8;
-    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
-}
-
-#[derive(Clone)]
-struct Textures {
-    wall: TextureHandle,
-    mark: TextureHandle,
-}
-
-fn picture(bytes: &[u8]) -> egui::ColorImage {
-    let i = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-        .expect("bundled picture")
-        .into_rgba8();
-    egui::ColorImage::from_rgba_unmultiplied([i.width() as _, i.height() as _], &i)
-}
-
-/// A slab of concrete painted `color`. The grain starts at the slab's own
-/// corner, so it moves with it.
-pub fn slab_shape(ctx: &egui::Context, rect: Rect, color: Color32) -> egui::Shape {
-    let Some(t) = ctx.data(|d| d.get_temp::<Textures>(egui::Id::NULL)) else {
-        return egui::Shape::rect_filled(rect, 0.0, color);
-    };
-    let mut m = Mesh::with_texture(t.wall.id());
-    let uv = Rect::from_min_size(egui::Pos2::ZERO, rect.size() / TILE);
-    m.add_rect_with_uv(rect, uv, color);
-    m.into()
-}
-
-pub fn slab(painter: &Painter, rect: Rect, color: Color32) {
-    painter.add(slab_shape(painter.ctx(), rect, color));
-}
-
-/// The WinAssist mark, cast into whatever is behind it.
-pub fn cast_mark(painter: &Painter, rect: Rect) {
-    if let Some(t) = painter
-        .ctx()
-        .data(|d| d.get_temp::<Textures>(egui::Id::NULL))
-    {
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        painter.image(t.mark.id(), rect, uv, Color32::WHITE);
-    }
-}
-
-/// Paint the wall behind the whole window. Call first in every window.
-pub fn wall(ui: &Ui) {
-    slab(ui.painter(), ui.ctx().viewport_rect(), pal(ui).bg);
-}
-
-/// Panels are see-through: the wall is behind them.
-pub fn bare(x: i8, y: i8) -> Frame {
-    Frame::new().inner_margin(Margin::symmetric(x, y))
-}
-
-pub fn hline(ui: &Ui, x: egui::Rangef, y: f32) {
-    let p = ui.painter();
-    p.rect_filled(Rect::from_x_y_ranges(x, y - WALL..=y), 0.0, pal(ui).ink);
-}
-
-pub fn vline(ui: &Ui, x: f32, y: egui::Rangef) {
-    ui.painter()
-        .rect_filled(Rect::from_x_y_ranges(x..=x + WALL, y), 0.0, pal(ui).ink);
+/// White, seen through: controls that sit on the bar.
+pub fn veil(strength: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply(strength)
 }
 
 // ---------------------------------------------------------------- type
 
-fn family(name: &str) -> FontFamily {
-    FontFamily::Name(name.into())
-}
-
 /// Labels, buttons, bold words.
 pub fn semi(size: f32) -> FontId {
-    FontId::new(size, family("semi"))
+    FontId::new(size, FontFamily::Name("semi".into()))
 }
 
-/// Wide, heavy type.
-pub fn display(size: f32) -> FontId {
-    FontId::new(size, family(FORMS[1].0))
-}
-
-/// The heavy face in six widths, widest first.
-const FORMS: [(&str, f32); 6] = [
-    ("form-125", 125.0),
-    ("form-112", 112.0),
-    ("form-100", 100.0),
-    ("form-88", 88.0),
-    ("form-75", 75.0),
-    ("form-62", 62.0),
-];
-
-fn heavy(form: usize, text: &str, size: f32, width: f32) -> LayoutJob {
-    let mut f = egui::TextFormat::simple(
-        FontId::new(size, family(FORMS[form].0)),
-        Color32::PLACEHOLDER,
-    );
-    f.line_height = Some((size * 0.95).round());
-    f.extra_letter_spacing = -size * 0.018;
-    let mut j = LayoutJob::default();
-    j.append(text, 0.0, f);
-    j.wrap.max_width = width;
-    j
-}
-
-/// Pour `text` into a space: as large as fits (between `sizes`), in the width
-/// of type that fills the lines best. The text goes narrow before it goes small.
-pub fn pour(ui: &Ui, text: &str, space: Vec2, sizes: (f32, f32)) -> Arc<Galley> {
-    let width = space.x.max(40.0).round();
-    let key = egui::Id::unique(("pour", text, width as i32, space.y as i32, sizes.1 as i32));
-    let (form, size) = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| {
-        let mut best = (FORMS.len() - 1, sizes.0);
-        let mut size = sizes.1;
-        'sizes: while size >= sizes.0 {
-            let mut top = 0.0;
-            for form in 0..FORMS.len() {
-                let g = ui.painter().layout_job(heavy(form, text, size, width));
-                if g.size().y > space.y || splits_a_word(&g) {
-                    continue;
-                }
-                // How full the lines are, ignoring the last of several.
-                let n = g.rows.len();
-                let full = g.rows[..(n - 1).max(1)]
-                    .iter()
-                    .map(|r| r.rect().width())
-                    .sum::<f32>()
-                    / ((n - 1).max(1) as f32 * width);
-                if full > top + 0.04 {
-                    top = full;
-                    best = (form, size);
-                }
-            }
-            if top > 0.0 {
-                break 'sizes;
-            }
-            size -= 2.0;
-        }
-        ui.data_mut(|d| d.insert_temp(key, best));
-        best
-    });
-    ui.painter().layout_job(heavy(form, text, size, width))
-}
-
-/// The widest, heaviest type at a size chosen by the caller.
-pub fn poured(ui: &Ui, text: &str, size: f32) -> Arc<Galley> {
-    ui.painter().layout_job(heavy(0, text, size, f32::INFINITY))
-}
-
-/// Digits stacked in `space`, each line as large as it goes.
-pub fn digits(ui: &Ui, space: Rect, lines: &[&str], ink: Color32) {
-    // Digits are 0.69 of the type size tall, and this wide at size 100.
-    const TALL: f32 = 0.69;
-    let gap = 18.0;
-    let n = lines.len() as f32;
-    let tall = (space.height() - gap * (n - 1.0)) / n;
-    let widest = lines
-        .iter()
-        .map(|l| {
-            let j = heavy(0, l, 100.0, f32::INFINITY);
-            ui.painter().layout_job(j).size().x
-        })
-        .fold(1.0, f32::max);
-    // Whole steps, so that resizing doesn't fill the glyph texture.
-    let size = (space.width() / widest * 100.0).min(tall / TALL).min(420.0);
-    let size = (size / 8.0).floor().max(4.0) * 8.0;
-    let step = size * TALL + gap;
-    let mut foot = space.top() + size * TALL;
-    for l in lines {
-        let g = ui.painter().layout_job(heavy(0, l, size, f32::INFINITY));
-        let base = g.rows[0].glyphs.first().map_or(0.0, |c| c.pos.y) + g.rows[0].pos.y;
-        ui.painter()
-            .galley(pos2(space.left() - size * 0.04, foot - base), g, ink);
-        foot += step;
-    }
-}
-
-fn splits_a_word(g: &Galley) -> bool {
-    let n = g.rows.len();
-    g.rows[..n.saturating_sub(1)].iter().any(|r| {
-        !r.ends_with_newline
-            && r.glyphs
-                .last()
-                .is_some_and(|c| c.chr.is_alphanumeric() && c.chr.is_ascii())
-    })
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional(size)
 }
 
 fn fonts() -> FontDefinitions {
-    let archivo = |weight: f32, width: f32| {
-        let mut f = FontData::from_static(include_bytes!("../assets/fonts/Archivo.ttf"));
-        f.tweak.coords =
-            egui::epaint::text::VariationCoords::new([(*b"wght", weight), (*b"wdth", width)]);
+    let at = |bytes: &'static [u8], weight: f32| {
+        let mut f = FontData::from_static(bytes);
+        f.tweak.coords = egui::epaint::text::VariationCoords::new([(*b"wght", weight)]);
         Arc::new(f)
     };
+    let next = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf");
+    let mono = include_bytes!("../assets/fonts/AtkinsonHyperlegibleMono.ttf");
     let mut d = FontDefinitions::default();
-    d.font_data.insert("archivo".into(), archivo(470.0, 100.0));
-    d.font_data
-        .insert("archivo-semi".into(), archivo(720.0, 100.0));
-    for (name, width) in FORMS {
-        d.font_data.insert(name.into(), archivo(860.0, width));
+    for (name, bytes, weight) in [
+        ("next", &next[..], 400.0),
+        ("next-semi", &next[..], 620.0),
+        ("next-mono", &mono[..], 400.0),
+    ] {
+        d.font_data.insert(name.into(), at(bytes, weight));
     }
-    d.font_data.insert(
-        "mark".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Mark.ttf"
-        ))),
-    );
-    // Scripts Archivo doesn't have (Hindi, Arabic, symbols) come from Windows.
+    // Scripts it doesn't have (Hindi, Arabic, symbols) come from Windows.
     let mut fallback = d.families[&FontFamily::Proportional].clone();
     if cfg!(windows) {
         let dir = std::path::PathBuf::from(
@@ -313,82 +134,66 @@ fn fonts() -> FontDefinitions {
         v.extend(fallback.iter().cloned());
         v
     };
+    d.families.insert(FontFamily::Proportional, with("next"));
+    d.families
+        .insert(FontFamily::Name("semi".into()), with("next-semi"));
     let mono = d.families.get_mut(&FontFamily::Monospace).unwrap();
+    mono.insert(0, "next-mono".into());
     mono.extend(fallback.iter().cloned());
-    d.families.insert(FontFamily::Proportional, with("archivo"));
-    d.families.insert(family("semi"), with("archivo-semi"));
-    for (name, _) in FORMS {
-        d.families.insert(family(name), with(name));
-    }
-    d.families.insert(family("mark"), vec!["mark".into()]);
     d
 }
 
 // ---------------------------------------------------------------- style
 
-/// Fonts, pictures and both themes. Call once at start.
+/// Fonts and both themes. Call once at start.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    let load =
-        |name: &str, bytes: &[u8], o: TextureOptions| ctx.load_texture(name, picture(bytes), o);
-    let t = Textures {
-        wall: load(
-            "wall",
-            include_bytes!("../assets/wall.png"),
-            TextureOptions::LINEAR_REPEAT,
-        ),
-        mark: load(
-            "mark",
-            include_bytes!("../assets/mark.png"),
-            TextureOptions::LINEAR,
-        ),
-    };
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
     for (theme, p) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
         let mut s = (*ctx.style_of(theme)).clone();
         use egui::TextStyle::*;
         s.text_styles = [
-            (Small, FontId::proportional(13.0)),
-            (Body, FontId::proportional(15.0)),
+            (Small, regular(13.0)),
+            (Body, regular(16.0)),
             (Button, semi(15.0)),
-            (Heading, display(24.0)),
-            (Monospace, FontId::monospace(12.5)),
+            (Heading, semi(20.0)),
+            (Monospace, FontId::monospace(13.5)),
         ]
         .into();
         s.spacing.item_spacing = vec2(8.0, 8.0);
         s.spacing.button_padding = vec2(12.0, 7.0);
         s.spacing.interact_size.y = 36.0;
-        s.spacing.menu_margin = Margin::same(0);
+        s.spacing.menu_margin = Margin::same(8);
         s.spacing.scroll.floating = true;
         let v = &mut s.visuals;
         v.panel_fill = p.bg;
-        v.window_fill = p.field;
-        v.window_stroke = Stroke::new(WALL, p.ink);
-        v.window_corner_radius = CornerRadius::ZERO;
-        v.menu_corner_radius = CornerRadius::ZERO;
+        v.window_fill = p.surface;
+        v.window_stroke = Stroke::new(1.0, p.line);
+        v.window_corner_radius = CornerRadius::same(14);
+        v.menu_corner_radius = CornerRadius::same(14);
         v.window_shadow = egui::Shadow::NONE;
         v.popup_shadow = egui::Shadow::NONE;
-        v.faint_bg_color = p.field;
-        v.extreme_bg_color = p.field;
-        v.text_edit_bg_color = Some(p.field);
+        v.faint_bg_color = p.surface;
+        v.extreme_bg_color = p.surface;
+        v.text_edit_bg_color = Some(p.surface);
         v.hyperlink_color = p.accent;
         v.warn_fg_color = p.warn;
         v.error_fg_color = p.danger;
         v.weak_text_color = Some(p.muted);
-        v.selection.bg_fill = COBALT;
-        v.selection.stroke = Stroke::new(WALL, COBALT);
-        for (w, fill, line, text) in [
-            (&mut v.widgets.noninteractive, p.field, p.ink, p.ink),
-            (&mut v.widgets.inactive, p.field, p.ink, p.ink),
-            (&mut v.widgets.hovered, p.ink, p.ink, p.on_ink),
-            (&mut v.widgets.active, p.ink, p.ink, p.on_ink),
-            (&mut v.widgets.open, p.ink, p.ink, p.on_ink),
+        v.selection.bg_fill = BLUE.gamma_multiply(if v.dark_mode { 0.55 } else { 0.25 });
+        v.selection.stroke = Stroke::new(2.0, p.accent);
+        v.text_cursor.stroke = Stroke::new(2.0, p.accent);
+        for (w, fill, line) in [
+            (&mut v.widgets.noninteractive, p.surface, p.line),
+            (&mut v.widgets.inactive, p.surface, p.line),
+            (&mut v.widgets.hovered, p.hover, p.line),
+            (&mut v.widgets.active, p.hover, p.accent),
+            (&mut v.widgets.open, p.hover, p.line),
         ] {
             w.bg_fill = fill;
             w.weak_bg_fill = fill;
-            w.bg_stroke = Stroke::new(2.0, line);
-            w.fg_stroke = Stroke::new(2.0, text);
-            w.corner_radius = CornerRadius::ZERO;
+            w.bg_stroke = Stroke::new(1.0, line);
+            w.fg_stroke = Stroke::new(1.5, p.ink);
+            w.corner_radius = CornerRadius::same(10);
             w.expansion = 0.0;
         }
         ctx.set_style_of(theme, s);
@@ -468,14 +273,15 @@ pub fn watch_windows(ctx: &egui::Context) {
     let _ = ctx;
 }
 
-/// Square corners and a title bar in the app's own colour. Windows 11 only;
+/// Round corners (the pop-up has none by itself) and a title bar in the page's
+/// colour. Windows 11 only;
 /// older versions ignore both.
 pub fn dress_windows(dark: bool) {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::{HWND, LPARAM};
         use windows::Win32::Graphics::Dwm::{
-            DWMWA_CAPTION_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            DWMWA_CAPTION_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
             DwmSetWindowAttribute,
         };
         use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -487,20 +293,20 @@ pub fn dress_windows(dark: bool) {
                 let n = GetWindowTextW(h, &mut name) as usize;
                 if String::from_utf16_lossy(&name[..n]) == "WinAssist" {
                     let color = color.0 as u32;
-                    let square = DWMWCP_DONOTROUND.0;
+                    let round = DWMWCP_ROUND.0;
                     let _ =
                         DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, (&raw const color).cast(), 4);
                     let _ = DwmSetWindowAttribute(
                         h,
                         DWMWA_WINDOW_CORNER_PREFERENCE,
-                        (&raw const square).cast(),
+                        (&raw const round).cast(),
                         4,
                     );
                 }
             }
             true.into()
         }
-        let c = cast(palette(dark).bg);
+        let c = palette(dark).bg;
         // COLORREF is 0x00BBGGRR.
         let color = c.r() as isize | (c.g() as isize) << 8 | (c.b() as isize) << 16;
         unsafe {
@@ -511,354 +317,392 @@ pub fn dress_windows(dark: bool) {
     let _ = dark;
 }
 
-// ---------------------------------------------------------------- widgets
+// --------------------------------------------------------------- icons
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Mic,
+    Up,
+    Back,
+    Stop,
+    Check,
+    Cross,
+    Plus,
+    Down,
+    Right,
+}
+
+/// A line drawing, `size` across.
+pub fn icon(painter: &Painter, center: Pos2, size: f32, i: Icon, ink: Color32) {
+    let at = |x: f32, y: f32| center + vec2(x, y) * size;
+    let pen = Stroke::new((size * 0.1).max(1.6), ink);
+    let path = |points: &[(f32, f32)]| {
+        let points: Vec<Pos2> = points.iter().map(|&(x, y)| at(x, y)).collect();
+        for p in [points[0], points[points.len() - 1]] {
+            painter.circle_filled(p, pen.width / 2.0, ink);
+        }
+        painter.add(Shape::line(points, pen));
+    };
+    match i {
+        Icon::Mic => {
+            let body = Rect::from_min_max(at(-0.14, -0.42), at(0.14, 0.12));
+            painter.rect_filled(body, size * 0.14, ink);
+            let arc: Vec<_> = (0..=14)
+                .map(|n| {
+                    let a = std::f32::consts::PI * n as f32 / 14.0;
+                    (a.cos() * 0.3, -0.03 + a.sin() * 0.3)
+                })
+                .collect();
+            path(&arc);
+            path(&[(0.0, 0.28), (0.0, 0.42)]);
+        }
+        Icon::Up => {
+            path(&[(0.0, 0.36), (0.0, -0.36)]);
+            path(&[(-0.27, -0.09), (0.0, -0.36), (0.27, -0.09)]);
+        }
+        Icon::Back => {
+            path(&[(0.36, 0.0), (-0.36, 0.0)]);
+            path(&[(-0.09, -0.27), (-0.36, 0.0), (-0.09, 0.27)]);
+        }
+        Icon::Stop => {
+            let r = Rect::from_center_size(center, Vec2::splat(size * 0.62));
+            painter.rect_filled(r, size * 0.14, ink);
+        }
+        Icon::Check => path(&[(-0.32, 0.03), (-0.1, 0.25), (0.33, -0.22)]),
+        Icon::Cross => {
+            path(&[(-0.24, -0.24), (0.24, 0.24)]);
+            path(&[(-0.24, 0.24), (0.24, -0.24)]);
+        }
+        Icon::Plus => {
+            path(&[(-0.3, 0.0), (0.3, 0.0)]);
+            path(&[(0.0, -0.3), (0.0, 0.3)]);
+        }
+        Icon::Down => path(&[(-0.24, -0.11), (0.0, 0.13), (0.24, -0.11)]),
+        Icon::Right => path(&[(-0.11, -0.24), (0.13, 0.0), (-0.11, 0.24)]),
+    }
+}
+
+// ------------------------------------------------------------- buttons
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// Painted blue.
+    /// The one that matters most on the page.
     Primary,
-    /// The wall itself.
     Secondary,
-    /// Painted red: stop, or yes to something risky.
-    Danger,
-    /// The opposite tone of the wall.
-    Ink,
+    /// No fill until it is pointed at.
+    Quiet,
+    /// On the bar: solid white.
+    OnBar,
+    /// On the bar: see-through.
+    OnBarQuiet,
 }
 
-/// Fill and text colour. Pointing at a control turns it over.
+/// Fill and text colour.
 fn paint(p: &Palette, kind: Kind, hot: bool) -> (Color32, Color32) {
     match (kind, hot) {
-        (Kind::Primary, false) => (COBALT, Color32::WHITE),
-        (Kind::Danger, false) => (CORAL, INK),
-        (Kind::Secondary, false) => (Color32::TRANSPARENT, p.ink),
-        (Kind::Primary, true) => (Color32::WHITE, COBALT),
-        (Kind::Danger, true) => (INK, CORAL),
-        (Kind::Ink, true) => (COBALT, Color32::WHITE),
-        _ => (p.ink, p.on_ink),
+        (Kind::Primary, false) => (BLUE, Color32::WHITE),
+        (Kind::Primary, true) => (BLUE.lerp_to_gamma(Color32::BLACK, 0.18), Color32::WHITE),
+        (Kind::Secondary, false) => (p.surface, p.ink),
+        (Kind::Secondary, true) => (p.hover, p.ink),
+        (Kind::Quiet, false) => (Color32::TRANSPARENT, p.muted),
+        (Kind::Quiet, true) => (p.hover, p.ink),
+        (Kind::OnBar, false) => (Color32::WHITE, LIGHT.ink),
+        (Kind::OnBar, true) => (rgb(0xE2E6F5), LIGHT.ink),
+        (Kind::OnBarQuiet, false) => (veil(0.18), Color32::WHITE),
+        (Kind::OnBarQuiet, true) => (veil(0.3), Color32::WHITE),
     }
 }
 
-fn hot(r: &Response) -> bool {
-    r.hovered() || r.is_pointer_button_down_on()
+fn hot(ui: &Ui, r: &Response) -> bool {
+    ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on())
 }
 
-fn finish(ui: &Ui, r: &Response, label: &str) {
-    focus_ring(ui, r, r.rect);
+fn finish(ui: &Ui, r: Response, round: f32, label: &str) -> Response {
+    focus_ring(ui, &r, r.rect, round);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Keyboard focus: a thick line just inside the edge, readable on any paint.
-fn focus_ring(ui: &Ui, r: &Response, rect: Rect) {
+/// Keyboard focus: readable on the page and on the bar.
+fn focus_ring(ui: &Ui, r: &Response, rect: Rect, round: f32) {
     if r.has_focus() {
-        let paint = ui.painter();
-        let ring = |inset: f32, c: Color32| {
-            let s = Stroke::new(WALL, c);
-            paint.rect_stroke(rect.shrink(inset), 0.0, s, StrokeKind::Inside);
+        let ring = |grow: f32, c: Color32| {
+            let s = Stroke::new(2.0, c);
+            ui.painter()
+                .rect_stroke(rect.expand(grow), round + grow, s, StrokeKind::Outside);
         };
-        ring(0.0, COBALT);
-        ring(WALL, Color32::WHITE);
+        ring(0.0, Color32::WHITE);
+        ring(2.0, LIGHT.accent);
     }
 }
 
-/// A control that fills `rect` to its edges, with its word at the left.
-pub fn block(ui: &mut Ui, rect: Rect, label: &str, kind: Kind, font: FontId) -> Response {
-    let r = ui.interact(rect, ui.scope_id().with((label, "block")), Sense::click());
-    let p = pal(ui);
-    let (fill, ink) = paint(p, kind, hot(&r) && ui.is_enabled());
-    if fill != Color32::TRANSPARENT {
-        slab(ui.painter(), rect, fill);
-    }
-    let x = if rect.width() > 300.0 { PAD } else { 14.0 };
-    let g = ui
-        .painter()
-        .layout(label.into(), font, ink, rect.width() - x - 4.0);
-    let at = pos2(rect.left() + x, rect.center().y - g.size().y / 2.0);
-    ui.painter().galley(at, g, ink);
-    finish(ui, &r, label);
-    r.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Arrow {
-    Up,
-    Left,
-}
-
-/// Like `block`, with an arrow instead of a word. As heavy as the type.
-pub fn sign(ui: &mut Ui, rect: Rect, arrow: Arrow, name: &str, kind: Kind) -> Response {
-    let r = ui.interact(rect, ui.scope_id().with((name, "sign")), Sense::click());
-    let (fill, ink) = paint(pal(ui), kind, hot(&r) && ui.is_enabled());
-    if fill != Color32::TRANSPARENT {
-        slab(ui.painter(), rect, fill);
-    }
-    let d = rect.height().min(rect.width()) * 0.23;
-    let turn = |x: f32, y: f32| {
-        let v = match arrow {
-            Arrow::Up => vec2(x, y),
-            Arrow::Left => vec2(y, -x),
-        };
-        rect.center() + v * d
-    };
-    let pen = Stroke::new(d * 0.42, ink);
-    let head = vec![turn(-0.85, 0.0), turn(0.0, -0.85), turn(0.85, 0.0)];
-    ui.painter().line(head, pen);
+/// A button that fills `rect`, with its word in the middle.
+pub fn button_at(ui: &mut Ui, rect: Rect, label: &str, kind: Kind, font: FontId) -> Response {
+    let r = ui.interact(rect, ui.scope_id().with((label, "button")), Sense::click());
+    let (fill, ink) = paint(pal(ui), kind, hot(ui, &r));
+    let round = (rect.height() * 0.3).min(14.0);
+    ui.painter().rect_filled(rect, round, fill);
     ui.painter()
-        .line_segment([turn(0.0, -0.7), turn(0.0, 1.0)], pen);
-    finish(ui, &r, name);
-    r.on_hover_text(name)
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
+    finish(ui, r, round, label)
 }
 
-/// The WinAssist star, `size` across.
-pub fn mark(painter: &Painter, center: egui::Pos2, size: f32, ink: Color32) {
-    const STAR: &str = "\u{f8ff}";
-    let font = FontId::new(size, family("mark"));
-    painter.text(center, Align2::CENTER_CENTER, STAR, font, ink);
+fn text_width(ui: &Ui, label: &str, font: FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(label.into(), font, Color32::PLACEHOLDER)
+        .size()
+        .x
 }
 
-/// The width a word needs in a bar, with room at both sides.
-pub fn cell_width(ui: &Ui, label: &str, font: FontId) -> f32 {
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.into(), font, Color32::PLACEHOLDER);
-    (g.size().x + 30.0).ceil()
-}
-
-/// Cut a cell off the right end of `bar`, behind a wall.
-pub fn cell(ui: &mut Ui, bar: &mut Rect, label: &str, kind: Kind, font: FontId) -> Response {
-    let w = cell_width(ui, label, font.clone());
-    let rect = Rect::from_min_max(pos2(bar.right() - w, bar.top()), bar.max);
-    bar.max.x -= w + WALL;
-    vline(ui, bar.right(), rect.y_range());
-    block(ui, rect, label, kind, font)
-}
-
-/// A free-standing button at least `min` in size.
-pub fn button_sized(ui: &mut Ui, label: &str, kind: Kind, min: Vec2) -> Response {
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.into(), semi(15.0), Color32::PLACEHOLDER);
-    let size = vec2((g.size().x + 30.0).max(min.x), min.y.max(38.0));
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-    let p = pal(ui);
-    let (fill, ink) = paint(p, kind, hot(&r) && ui.is_enabled());
-    if fill != Color32::TRANSPARENT {
-        slab(ui.painter(), rect, fill);
-    }
-    if kind == Kind::Secondary {
-        let s = Stroke::new(WALL, p.ink);
-        ui.painter().rect_stroke(rect, 0.0, s, StrokeKind::Inside);
-    }
-    let at = pos2(rect.left() + 15.0, rect.center().y - g.size().y / 2.0);
-    ui.painter().galley(at, g, ink);
-    finish(ui, &r, label);
-    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+/// The width of a button with this word.
+pub fn button_width(ui: &Ui, label: &str) -> f32 {
+    (text_width(ui, label, semi(15.0)) + 30.0).ceil()
 }
 
 pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
-    button_sized(ui, label, kind, Vec2::ZERO)
+    let size = vec2(button_width(ui, label), 38.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    button_at(ui, rect, label, kind, semi(15.0))
 }
 
-/// A settings line across the whole slab: name and explanation on the left, an
-/// Off and On block on the right. The whole line is the target.
+/// One of many buttons side by side.
+pub fn small_button(ui: &mut Ui, label: &str) -> Response {
+    let size = vec2(text_width(ui, label, regular(15.0)) + 24.0, 36.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    button_at(ui, rect, label, Kind::Secondary, regular(15.0))
+}
+
+/// A small button without a fill, for things that are rarely needed.
+pub fn quiet(ui: &mut Ui, label: &str) -> Response {
+    let size = vec2(text_width(ui, label, regular(15.0)) + 22.0, 34.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    button_at(ui, rect, label, Kind::Quiet, regular(15.0))
+}
+
+/// A round button with a picture. `name` is what it is called.
+pub fn round(ui: &mut Ui, rect: Rect, i: Icon, name: &str, kind: Kind) -> Response {
+    let r = ui.interact(rect, ui.scope_id().with((name, "round")), Sense::click());
+    let (fill, ink) = match (kind, hot(ui, &r)) {
+        // Bare on the bar: only the picture.
+        (Kind::OnBarQuiet, false) => (Color32::TRANSPARENT, Color32::WHITE),
+        (Kind::OnBar, h) => (paint(pal(ui), kind, h).0, BLUE),
+        (_, h) => paint(pal(ui), kind, h),
+    };
+    let d = rect.height() / 2.0;
+    ui.painter().circle_filled(rect.center(), d, fill);
+    icon(ui.painter(), rect.center(), d * 1.02, i, ink);
+    finish(ui, r, d, name).on_hover_text(name)
+}
+
+/// An underlined-by-colour word that opens something.
+fn opener(ui: &mut Ui, label: &str, open: bool, ink: Color32) -> Response {
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.into(), semi(15.0), Color32::PLACEHOLDER);
+    let size = vec2(g.size().x + 26.0, 32.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let y = rect.center().y;
+    let right = rect.left() + g.size().x;
+    ui.painter()
+        .galley(pos2(rect.left(), y - g.size().y / 2.0), g, ink);
+    let i = if open { Icon::Down } else { Icon::Right };
+    icon(ui.painter(), pos2(right + 14.0, y), 15.0, i, ink);
+    finish(ui, r, 8.0, label)
+}
+
+/// Things few people need, folded away until asked for.
+pub fn more<R>(ui: &mut Ui, label: &str, ink: Color32, body: impl FnOnce(&mut Ui) -> R) {
+    let id = ui.scope_id().with((label, "more"));
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if opener(ui, label, open, ink).clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    if open {
+        body(ui);
+    }
+}
+
+// ------------------------------------------------------------ controls
+
+/// The little switch itself, centred at `c`.
+fn knob(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hovered: bool) -> Rect {
+    let p = pal(ui);
+    let shell = Rect::from_center_size(c, vec2(44.0, 26.0));
+    let t = ui.ctx().animate_bool_with_time(id, on, 0.12);
+    // On the bar blue would vanish, so there "on" is white with a blue dot.
+    let (off, on, dot) = if is_on_bar(ui) {
+        (veil(0.35), Color32::WHITE, BLUE)
+    } else {
+        (p.muted, BLUE, Color32::WHITE)
+    };
+    let mut fill = off.lerp_to_gamma(on, t);
+    if hovered && !is_on_bar(ui) {
+        fill = fill.lerp_to_gamma(p.ink, 0.15);
+    }
+    ui.painter().rect_filled(shell, 13.0, fill);
+    let x = egui::lerp(shell.left() + 13.0..=shell.right() - 13.0, t);
+    ui.painter()
+        .circle_filled(pos2(x, c.y), 10.0, Color32::WHITE.lerp_to_gamma(dot, t));
+    shell
+}
+
+/// A settings line: name and explanation on the left, a switch on the right.
+/// The whole line is the target.
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str, hint: &str) -> Response {
     let p = pal(ui);
     let w = ui.available_width();
-    let text_w = w - 104.0;
-    let title = ui.painter().layout(label.into(), semi(16.0), p.ink, text_w);
+    let text_w = w - 64.0;
+    let title = ui
+        .painter()
+        .layout(label.into(), regular(16.0), p.ink, text_w);
     let sub = (!hint.is_empty()).then(|| {
         ui.painter()
-            .layout(hint.into(), FontId::proportional(14.0), p.muted, text_w)
+            .layout(hint.into(), regular(14.0), p.muted, text_w)
     });
-    let h = title.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let (rect, mut r) = ui.allocate_exact_size(vec2(w, h.max(32.0) + 20.0), Sense::click());
+    let th = title.size().y;
+    let h = th + sub.as_ref().map_or(0.0, |s| s.size().y + 1.0);
+    let (rect, mut r) = ui.allocate_exact_size(vec2(w, h.max(26.0) + 18.0), Sense::click());
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
     }
-    row_line(ui, rect);
     let top = rect.center().y - h / 2.0;
-    let th = title.size().y;
     ui.painter().galley(pos2(rect.left(), top), title, p.ink);
     if let Some(s) = sub {
         ui.painter()
-            .galley(pos2(rect.left(), top + th + 2.0), s, p.muted);
+            .galley(pos2(rect.left(), top + th + 1.0), s, p.muted);
     }
-    let shell =
-        Rect::from_center_size(pos2(rect.right() - 44.0, rect.center().y), vec2(88.0, 32.0));
-    off_on(ui, shell, *on, r.hovered());
-    focus_ring(ui, &r, shell.expand(WALL));
+    let c = pos2(rect.right() - 24.0, rect.center().y);
+    let shell = knob(ui, r.id, c, *on, hot(ui, &r));
+    focus_ring(ui, &r, shell, 13.0);
     let state = *on;
     r.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), state, label));
-    r
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Two blocks, Off and On, with the one that holds painted.
-fn off_on(ui: &Ui, shell: Rect, on: bool, hovered: bool) {
-    let p = pal(ui);
-    let (left, right) = shell.split_left_right_at_fraction(0.5);
-    let (side, fill, ink) = if on {
-        (right, COBALT, Color32::WHITE)
+/// A switch with its name right behind it.
+pub fn small_switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let ink = if is_on_bar(ui) {
+        Color32::WHITE
     } else {
-        (left, p.ink, p.on_ink)
+        pal(ui).ink
     };
-    slab(ui.painter(), side, fill);
-    let line = Stroke::new(if hovered { WALL + 2.0 } else { WALL }, p.ink);
-    ui.painter()
-        .rect_stroke(shell, 0.0, line, StrokeKind::Inside);
-    for (half, word, set) in [(left, "Off", !on), (right, "On", on)] {
-        ui.painter().text(
-            half.center(),
-            Align2::CENTER_CENTER,
-            word,
-            semi(13.5),
-            if set { ink } else { p.muted },
-        );
-    }
-}
-
-/// A switch that sits in a bar: its name, then Off and On.
-pub fn bar_switch(ui: &mut Ui, bar: &mut Rect, on: &mut bool, label: &str) -> Response {
     let g = ui
         .painter()
-        .layout_no_wrap(label.into(), semi(14.5), pal(ui).ink);
-    let w = 14.0 + g.size().x + 10.0 + 76.0 + 10.0;
-    let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
-    bar.min.x += w;
-    let mut r = ui.interact(rect, ui.scope_id().with(label), Sense::click());
+        .layout_no_wrap(label.into(), regular(15.0), ink);
+    let (rect, mut r) = ui.allocate_exact_size(vec2(56.0 + g.size().x, 34.0), Sense::click());
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
     }
-    let at = pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0);
-    let shell = Rect::from_min_size(
-        pos2(at.x + g.size().x + 10.0, rect.center().y - 14.0),
-        vec2(76.0, 28.0),
-    );
-    ui.painter().galley(at, g, pal(ui).ink);
-    off_on(ui, shell, *on, r.hovered());
-    focus_ring(ui, &r, shell.expand(WALL));
+    let y = rect.center().y;
+    let c = pos2(rect.left() + 23.0, y);
+    let shell = knob(ui, r.id, c, *on, hot(ui, &r));
+    ui.painter()
+        .galley(pos2(rect.left() + 54.0, y - g.size().y / 2.0), g, ink);
+    focus_ring(ui, &r, shell, 13.0);
     let state = *on;
     r.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), state, label));
-    r
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// The line under a row, from edge to edge of the slab it is on.
-fn row_line(ui: &Ui, rect: Rect) {
-    let y = rect.bottom();
-    ui.painter().rect_filled(
-        Rect::from_x_y_ranges(rect.left() - PAD..=rect.right() + PAD, y - 2.0..=y),
-        0.0,
-        pal(ui).ink,
-    );
-}
-
-/// Two to four short choices side by side, sharing their walls.
+/// Two to four short choices side by side in one track.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
     let p = pal(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(-WALL, 6.0);
-        for (v, label) in options {
-            let on = *value == *v;
-            let g = ui
-                .painter()
-                .layout_no_wrap((*label).into(), semi(14.5), Color32::PLACEHOLDER);
-            let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 38.0), Sense::click());
-            let (fill, ink) = match (on, hot(&r)) {
-                (true, _) => (COBALT, Color32::WHITE),
-                (_, true) => (p.ink, p.on_ink),
-                _ => (Color32::TRANSPARENT, p.ink),
-            };
-            if fill != Color32::TRANSPARENT {
-                slab(ui.painter(), rect, fill);
+    let track = ui.painter().add(Shape::Noop);
+    let all = ui
+        .horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            for (v, label) in options {
+                let on = *value == *v;
+                let font = if on { semi(15.0) } else { regular(15.0) };
+                let w = text_width(ui, label, semi(15.0)) + 28.0;
+                let (rect, r) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+                let ink = if on || hot(ui, &r) { p.ink } else { p.muted };
+                if on {
+                    ui.painter().rect_filled(rect.shrink(3.0), 9.0, p.surface);
+                }
+                ui.painter()
+                    .text(rect.center(), Align2::CENTER_CENTER, *label, font, ink);
+                focus_ring(ui, &r, rect.shrink(3.0), 9.0);
+                r.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), on, *label));
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    *value = *v;
+                }
             }
-            let s = Stroke::new(WALL, p.ink);
-            ui.painter().rect_stroke(rect, 0.0, s, StrokeKind::Inside);
-            ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
-            focus_ring(ui, &r, rect);
-            r.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), on, *label));
-            if r.clicked() {
-                *value = *v;
-            }
-        }
-    });
+        })
+        .response
+        .rect;
+    let fill = if ui.visuals().dark_mode {
+        rgb(0x1C1E23)
+    } else {
+        p.hover
+    };
+    ui.painter().set(track, Shape::rect_filled(all, 12.0, fill));
 }
 
-/// One of a list of choices, with an explanation under it. The chosen one is
-/// painted from edge to edge.
+/// One of a list of choices, with an explanation under it.
 pub fn choice<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &str, hint: &str) {
     let p = pal(ui);
     let on = *value == this;
     let w = ui.available_width();
-    let lay = |s: &str, f: FontId| ui.painter().layout(s.into(), f, Color32::PLACEHOLDER, w);
-    let a = lay(label, semi(16.0));
-    let b = lay(hint, FontId::proportional(14.0));
-    let under = if hint.is_empty() {
-        0.0
+    const IN: f32 = 34.0;
+    let font = if on { semi(16.0) } else { regular(16.0) };
+    let a = ui.painter().layout(label.into(), font, p.ink, w - IN);
+    let b = (!hint.is_empty()).then(|| {
+        ui.painter()
+            .layout(hint.into(), regular(14.0), p.muted, w - IN)
+    });
+    let ah = a.size().y;
+    let h = ah + b.as_ref().map_or(0.0, |b| b.size().y + 1.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, h + 16.0), Sense::click());
+    let top = rect.top() + 8.0;
+    let c = pos2(rect.left() + 11.0, top + ah / 2.0);
+    if on {
+        ui.painter().circle_filled(c, 10.0, BLUE);
+        ui.painter().circle_filled(c, 4.0, Color32::WHITE);
     } else {
-        b.size().y + 2.0
-    };
-    let (rect, r) = ui.allocate_exact_size(vec2(w, a.size().y + under + 22.0), Sense::click());
-    let (fill, ink, soft) = match (on, hot(&r)) {
-        (true, _) => (COBALT, Color32::WHITE, Color32::WHITE),
-        (_, true) => (p.ink, p.on_ink, p.on_ink),
-        _ => (Color32::TRANSPARENT, p.ink, p.muted),
-    };
-    let edge = rect.expand2(vec2(PAD, 0.0));
-    if fill != Color32::TRANSPARENT {
-        slab(ui.painter(), edge, fill);
+        let ink = if hot(ui, &r) { p.ink } else { p.muted };
+        ui.painter()
+            .circle(c, 9.0, p.surface, Stroke::new(1.5, ink));
     }
-    row_line(ui, rect);
-    let (x, y, ah) = (rect.left(), rect.top() + 10.0, a.size().y);
-    ui.painter().galley(pos2(x, y), a, ink);
-    if !hint.is_empty() {
-        ui.painter().galley(pos2(x, y + ah + 2.0), b, soft);
+    let x = rect.left() + IN;
+    ui.painter().galley(pos2(x, top), a, p.ink);
+    if let Some(b) = b {
+        ui.painter().galley(pos2(x, top + ah + 1.0), b, p.muted);
     }
-    focus_ring(ui, &r, edge);
+    focus_ring(ui, &r, rect.shrink2(vec2(0.0, 2.0)), 10.0);
     r.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), on, label));
-    if r.clicked() {
+    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         *value = this;
     }
 }
 
-/// A group of settings under a big title, right on the wall.
+/// A group of settings under a title.
 pub fn group<R>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
-    let p = pal(ui);
-    ui.add_space(14.0);
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let head = ui
-        .add(
-            egui::Label::new(RichText::new(title).font(display(27.0)).color(p.ink))
-                .selectable(false),
-        )
-        .rect;
-    ui.add_space(9.0);
-    let line = Rect::from_min_size(
-        pos2(head.left(), ui.cursor().top() - WALL),
-        vec2(ui.available_width(), WALL),
-    );
-    ui.painter()
-        .rect_filled(line.expand2(vec2(PAD, 0.0)), 0.0, p.ink);
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let r = ui
-        .scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            body(ui)
-        })
-        .inner;
-    ui.add_space(10.0);
-    r
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let title = RichText::new(title).font(semi(20.0)).color(pal(ui).ink);
+        ui.add(egui::Label::new(title).selectable(false));
+        ui.add_space(6.0);
+        let r = body(ui);
+        ui.add_space(28.0);
+        r
+    })
+    .inner
 }
 
 /// Loose content (fields, notes, buttons) inside a group.
 pub fn loose<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.add_space(12.0);
+    ui.add_space(6.0);
     let r = ui
         .scope(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             body(ui)
         })
         .inner;
-    ui.add_space(12.0);
+    ui.add_space(6.0);
     r
 }
 
@@ -866,30 +710,31 @@ pub fn loose<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
 /// that was pressed.
 pub fn entry(ui: &mut Ui, title: &str, sub: &str, action: &str) -> bool {
     let p = pal(ui);
-    let h = if sub.is_empty() { 48.0 } else { 62.0 };
+    let h = if sub.is_empty() { 44.0 } else { 56.0 };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-    row_line(ui, rect);
-    let mut bar = Rect::from_min_max(rect.min, pos2(rect.right() + PAD, rect.bottom() - 2.0));
+    let w = button_width(ui, action);
     let hit = ui
         .push_id((title, sub), |ui| {
-            cell(ui, &mut bar, action, Kind::Secondary, semi(14.5)).clicked()
+            let at = Rect::from_center_size(
+                pos2(rect.right() - w / 2.0, rect.center().y),
+                vec2(w, 36.0),
+            );
+            button_at(ui, at, action, Kind::Secondary, semi(15.0)).clicked()
         })
         .inner;
+    let bar = rect.with_max_x(rect.right() - w - 12.0);
     let one_line = |text: &str, font: FontId, ink: Color32| {
         let mut j = LayoutJob::simple_singleline(text.into(), font, ink);
-        j.wrap = egui::text::TextWrapping::truncate_at_width(bar.width() - 10.0);
+        j.wrap = egui::text::TextWrapping::truncate_at_width(bar.width());
         ui.painter().layout_job(j)
     };
-    let a = one_line(title, semi(15.5), p.ink);
-    let b = one_line(sub, FontId::proportional(14.0), p.muted);
+    let a = one_line(title, regular(16.0), p.ink);
+    let b = one_line(sub, regular(14.0), p.muted);
     let ah = a.size().y;
     let all = if sub.is_empty() { ah } else { ah + b.size().y };
     let top = rect.center().y - all / 2.0;
-    let seen = ui.interact(
-        bar,
-        ui.scope_id().with((title, sub, "text")),
-        Sense::hover(),
-    );
+    let id = ui.scope_id().with((title, sub, "text"));
+    let seen = ui.interact(bar, id, Sense::hover());
     if a.elided {
         seen.on_hover_text(title);
     }
@@ -902,8 +747,8 @@ pub fn entry(ui: &mut Ui, title: &str, sub: &str, action: &str) -> bool {
 
 /// The name of the field that follows.
 pub fn field(ui: &mut Ui, label: &str) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(label).font(semi(15.0)));
+    ui.add_space(6.0);
+    ui.label(label);
 }
 
 pub fn note(ui: &mut Ui, text: impl Into<String>) {
@@ -912,40 +757,33 @@ pub fn note(ui: &mut Ui, text: impl Into<String>) {
 
 /// A line of news: good, needs attention, or bad.
 pub fn message(ui: &mut Ui, ink: Color32, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).font(semi(14.5)).color(ink)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(15.0).color(ink)).wrap());
 }
 
-/// Something went wrong: a red slab from edge to edge of `ui`.
+/// Something went wrong.
 pub fn alert(ui: &mut Ui, text: &str) {
     alert_with(ui, text, None);
 }
 
-/// The same with something to press at its right. True when pressed.
+/// The same with something to press after it. True when pressed.
 pub fn alert_with(ui: &mut Ui, text: &str, action: Option<&str>) -> bool {
-    let side = action.map_or(0.0, |a| cell_width(ui, a, semi(15.0)) + WALL);
-    let w = ui.available_width();
-    let g = ui
-        .painter()
-        .layout(text.into(), semi(15.0), INK, w - side - 2.0 * PAD);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, g.size().y + 26.0), Sense::hover());
-    slab(ui.painter(), rect, CORAL);
-    words(ui, rect.min + vec2(PAD, 13.0), g, INK);
-    let mut bar = rect;
-    action.is_some_and(|a| button_in(ui, &mut bar, a))
+    let p = pal(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::hover());
+        let c = pos2(rect.left() + 8.0, rect.center().y);
+        icon(ui.painter(), c, 17.0, Icon::Cross, p.danger);
+        let side = action.map_or(0.0, |a| button_width(ui, a) + 8.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width() - side);
+            ui.add(egui::Label::new(RichText::new(text).color(p.danger)).wrap());
+        });
+        action.is_some_and(|a| quiet(ui, a).clicked())
+    })
+    .inner
 }
 
-/// A cell at the end of a painted strip. True when pressed.
-pub fn button_in(ui: &mut Ui, bar: &mut Rect, label: &str) -> bool {
-    let w = cell_width(ui, label, semi(15.0));
-    let rect = bar.with_min_x(bar.right() - w);
-    bar.max.x -= w;
-    let r = block(ui, rect, label, Kind::Danger, semi(15.0));
-    let edge = Rect::from_min_size(rect.min, vec2(WALL, rect.height()));
-    ui.painter().rect_filled(edge, 0.0, INK);
-    r.clicked()
-}
-
-/// A one-line slot as wide as the space allows.
+/// A one-line text box as wide as the space allows.
 pub fn text_box(s: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(s)
         .margin(Margin::symmetric(12, 9))
@@ -953,18 +791,69 @@ pub fn text_box(s: &mut String) -> egui::TextEdit<'_> {
         .desired_width(f32::INFINITY)
 }
 
-/// A slab that rises over the lower part of the window and holds it until
-/// answered. Returns what `body` gives, and whether to close it.
-pub fn rise<R>(
+// ------------------------------------------------------------- the bar
+
+/// Space left and right of a column `width` wide at most, in `ui`.
+fn sides(ui: &Ui, least: f32, width: f32) -> i8 {
+    // A wide window gets wide edges, as far as a margin can say it.
+    ((ui.available_width() - width) / 2.0).clamp(least, 120.0) as i8
+}
+
+/// The column that text is read in.
+pub fn column<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let side = sides(ui, PAD, COLUMN - 2.0 * (PAD - BAR_GAP));
+    Frame::new()
+        .inner_margin(Margin::symmetric(side, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width().min(COLUMN + 80.0));
+            body(ui)
+        })
+        .inner
+}
+
+/// The bar at the bottom of the window. `body` gets its inside, at least as
+/// high as one line.
+pub fn bar<R>(ui: &mut Ui, color: Color32, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let side = sides(ui, BAR_GAP, COLUMN);
+    Frame::new()
+        .fill(color)
+        .corner_radius(BAR_ROUND)
+        .outer_margin(Margin {
+            left: side,
+            right: side,
+            top: 0,
+            bottom: BAR_GAP as i8,
+        })
+        .show(ui, |ui| {
+            on_bar(ui);
+            body(ui)
+        })
+        .inner
+}
+
+/// White text, for what stands on the bar.
+pub fn on_bar(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(Color32::WHITE);
+    v.weak_text_color = Some(veil(0.86));
+    v.selection.bg_fill = Color32::BLACK.gamma_multiply(0.35);
+    v.text_cursor.stroke = Stroke::new(2.0, Color32::WHITE);
+}
+
+fn is_on_bar(ui: &Ui) -> bool {
+    ui.visuals().override_text_color == Some(Color32::WHITE)
+}
+
+/// The bar, grown to ask something: it covers the one below it and holds the
+/// window until answered. Returns what `body` gives, and whether to close it.
+pub fn dock<R>(
     ctx: &egui::Context,
     name: &str,
     color: Color32,
-    height: Option<f32>,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> egui::ModalResponse<R> {
     let id = egui::Id::unique(name);
     let win = ctx.content_rect();
-    // Concrete drops into place: fast, then a dead stop.
     let since = ctx.data(|d| d.get_temp::<(u64, f64)>(id));
     let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
     let from = match since {
@@ -972,105 +861,60 @@ pub fn rise<R>(
         _ => now,
     };
     ctx.data_mut(|d| d.insert_temp(id, (pass, from)));
-    let t = ((now - from) / 0.14).min(1.0) as f32;
+    let t = ((now - from) / 0.16).min(1.0) as f32;
     if t < 1.0 {
         ctx.request_repaint();
     }
-    let seen = ctx
-        .data(|d| d.get_temp::<f32>(id.with("h")))
-        .unwrap_or(win.height() * 0.5);
+    let rest = (1.0 - t).powi(3);
     let area = egui::Modal::default_area(id)
-        .anchor(Align2::LEFT_BOTTOM, vec2(0.0, seen * (1.0 - t * t)))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, rest * 36.0 - BAR_GAP))
         .constrain(false);
-    let r = egui::Modal::new(id)
+    let width = (win.width() - 2.0 * BAR_GAP).min(COLUMN);
+    egui::Modal::new(id)
         .area(area)
-        .frame(Frame::NONE)
-        .backdrop_color(INK.gamma_multiply(0.55))
+        .frame(Frame::new().fill(color).corner_radius(BAR_ROUND))
+        .backdrop_color(Color32::BLACK.gamma_multiply(0.12))
         .show(ctx, |ui| {
-            ui.set_width(win.width());
-            if let Some(h) = height {
-                ui.set_min_height(h);
-            }
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let back = ui.painter().add(egui::Shape::Noop);
-            let line = ui.painter().add(egui::Shape::Noop);
-            let out = body(ui);
-            let rect = ui.min_rect();
-            let m = slab_shape(ui.ctx(), rect, color);
-            ui.painter().set(back, m);
-            let top = Rect::from_min_size(rect.min, vec2(rect.width(), WALL));
-            let line_ink = if color == pal(ui).bg {
-                pal(ui).ink
-            } else {
-                INK
-            };
-            ui.painter()
-                .set(line, egui::Shape::rect_filled(top, 0.0, line_ink));
-            out
-        });
-    ctx.data_mut(|d| d.insert_temp(id.with("h"), r.response.rect.height()));
-    r
+            on_bar(ui);
+            Frame::new()
+                .inner_margin(Margin::symmetric(20, 18))
+                .show(ui, |ui| {
+                    ui.set_width(width - 40.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    body(ui)
+                })
+                .inner
+        })
 }
 
-/// Two answers side by side, each half of the slab. True = the right one.
-/// `ink` is the text colour of the paint they sit on.
-pub fn two_answers(ui: &mut Ui, ink: Color32, no: &str, yes: &str, height: f32) -> Option<bool> {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let top = Rect::from_min_size(rect.min, vec2(rect.width(), WALL));
-    let below = Rect::from_min_max(pos2(rect.left(), top.bottom()), rect.max);
-    ui.painter().rect_filled(top, 0.0, INK);
-    let (a, b) = below.split_left_right_at_fraction(0.5);
-    let mut out = None;
-    let long = [no, yes].map(|w| {
-        let g = ui.painter().layout_no_wrap(w.into(), display(100.0), INK);
-        g.size().x
-    });
-    let fits = (a.width() - 2.0 * PAD) / long[0].max(long[1]) * 100.0;
-    let size = (height * 0.36).min(fits).clamp(12.0, 34.0).floor();
-    for (rect, word, solid) in [(a, no, false), (b, yes, true)] {
-        let r = ui.interact(rect, ui.scope_id().with(word), Sense::click());
-        let over = hot(&r);
-        let word_ink = if solid {
-            ui.painter()
-                .rect_filled(rect, 0.0, if over { Color32::BLACK } else { INK });
-            Color32::WHITE
-        } else {
-            if over {
-                ui.painter()
-                    .rect_filled(rect, 0.0, INK.gamma_multiply(0.16));
-            }
-            ink
-        };
-        if over {
-            // The foot of the button you are about to press.
-            let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 10.0), rect.max);
-            ui.painter().rect_filled(foot, 0.0, word_ink);
-        }
-        ui.painter().text(
-            rect.left_center() + vec2(PAD, 0.0),
-            Align2::LEFT_CENTER,
-            word,
-            display(size),
-            word_ink,
-        );
-        focus_ring(ui, &r, rect);
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, word));
-        if r.clicked() {
-            out = Some(solid);
-        }
-    }
-    out
+/// Two answers side by side at the foot of the bar. True = the right one.
+pub fn two_answers(ui: &mut Ui, no: &str, yes: &str) -> Option<bool> {
+    ui.add_space(10.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let half = (rect.width() - 10.0) / 2.0;
+    let left = rect.with_max_x(rect.left() + half);
+    let right = rect.with_min_x(rect.right() - half);
+    let no = button_at(ui, left, no, Kind::OnBarQuiet, semi(16.0)).clicked();
+    let yes = button_at(ui, right, yes, Kind::OnBar, semi(16.0)).clicked();
+    (no || yes).then_some(yes)
 }
 
-// ------------------------------------------------------------ the line
+// ------------------------------------------------------------ the page
 
-/// Left edge of the painted line that ties a request to what came of it.
-const LINE: f32 = 18.0;
-const LINE_W: f32 = 14.0;
-/// Text beside the line starts here.
-pub const BESIDE: f32 = 58.0;
-/// Stations on the line.
-const STOP: f32 = 26.0;
+/// What was asked, as the heading of what came of it.
+pub fn request(ui: &mut Ui, text: &str) {
+    let mut j = LayoutJob::default();
+    // A long message is not a heading.
+    let (font, tall) = if text.chars().count() <= 200 {
+        (semi(20.0), 26.0)
+    } else {
+        (semi(16.0), 23.0)
+    };
+    let mut f = egui::TextFormat::simple(font, pal(ui).ink);
+    f.line_height = Some(tall);
+    j.append(text, 0.0, f);
+    ui.add(egui::Label::new(j).wrap().selectable(true));
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Step {
@@ -1080,196 +924,96 @@ pub enum Step {
     Denied,
 }
 
-impl Step {
-    pub fn word(self) -> &'static str {
-        match self {
-            Step::Running => "Working",
-            Step::Ok => "Done",
-            Step::Failed => "Failed",
-            Step::Denied => "Denied",
-        }
-    }
-}
+/// Where text beside a step's sign starts.
+const BESIDE: f32 = 26.0;
 
-pub fn line_shape(left: f32, y: egui::Rangef) -> egui::Shape {
-    let x = left + LINE;
-    egui::Shape::rect_filled(Rect::from_x_y_ranges(x..=x + LINE_W, y), 0.0, COBALT)
-}
-
-pub fn line(painter: &Painter, left: f32, y: egui::Rangef) {
-    painter.add(line_shape(left, y));
-}
-
-/// A station at height `y`. Done is solid; running blinks; one that failed or
-/// was refused is a red barrier across the line.
-pub fn stop(ui: &Ui, left: f32, y: f32, s: Step) {
-    let c = pos2(left + LINE + LINE_W / 2.0, y);
-    let r = Rect::from_center_size(c, Vec2::splat(STOP));
-    let paint = ui.painter();
+/// The sign in front of a step, 18 across.
+fn sign(ui: &Ui, c: Pos2, s: Step) {
+    let p = pal(ui);
     match s {
-        Step::Ok => {
-            paint.rect_filled(r, 0.0, COBALT);
-        }
+        Step::Ok => icon(ui.painter(), c, 17.0, Icon::Check, p.accent),
+        Step::Failed => icon(ui.painter(), c, 17.0, Icon::Cross, p.danger),
+        Step::Denied => icon(ui.painter(), c, 17.0, Icon::Cross, p.muted),
         Step::Running => {
-            paint.rect_filled(r, 0.0, COBALT);
-            if ui.input(|i| i.time) % 0.8 < 0.4 {
-                paint.rect_filled(r.shrink(6.0), 0.0, Color32::WHITE);
-            }
+            // Breathes, so you can see it is alive.
+            let t = (ui.input(|i| i.time) * 4.4).sin() as f32 * 0.5 + 0.5;
+            let halo = p.accent.gamma_multiply(0.28 * (1.0 - t));
+            ui.painter().circle_filled(c, 4.0 + 5.0 * t, halo);
+            ui.painter().circle_filled(c, 4.0, p.accent);
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        Step::Failed | Step::Denied => {
-            let bar = Rect::from_center_size(c, vec2(STOP + 14.0, 14.0));
-            paint.rect_filled(bar.expand(WALL), 0.0, INK);
-            paint.rect_filled(bar, 0.0, CORAL);
+                .request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
 }
 
-/// The end of the line, beside the first words of the answer that starts at
-/// `top`: a foot, where the job is finished.
-pub fn terminus(painter: &Painter, left: f32, top: f32) {
-    let y = top + 32.0;
-    line(painter, left, egui::Rangef::new(top, y));
-    let x = left + LINE + LINE_W / 2.0;
-    let foot = Rect::from_center_size(pos2(x, y), vec2(STOP + 6.0, 10.0));
-    painter.rect_filled(foot, 0.0, COBALT);
-}
-
-/// Work in progress: a block rolls the line on, again and again.
-pub fn roller(ui: &mut Ui, word: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
-    let left = rect.left();
-    let t = (ui.input(|i| i.time) / 0.9).fract() as f32;
-    // Out fast, a short rest at the end.
-    let out = (t / 0.7).min(1.0);
-    let y = rect.top() + 14.0 + (1.0 - (1.0 - out).powi(3)) * 52.0;
-    line(ui.painter(), left, egui::Rangef::new(rect.top(), y));
-    let c = pos2(left + LINE + LINE_W / 2.0, y);
-    let block = Rect::from_center_size(c, vec2(STOP + 10.0, 16.0));
-    ui.painter().rect_filled(block, 0.0, pal(ui).ink);
-    ui.painter().text(
-        pos2(left + BESIDE, rect.top() + 26.0),
-        Align2::LEFT_CENTER,
-        word,
-        semi(15.0),
-        pal(ui).muted,
-    );
-    ui.ctx().request_repaint();
-}
-
-/// One thing that was done, as a stop on the line. Returns the whole row; click
-/// it to open or close it when `open` is given.
-pub fn step_row(
-    ui: &mut Ui,
-    summary: &str,
-    risky: bool,
-    s: Step,
-    open: Option<bool>,
-    height: f32,
-) -> Response {
+/// One quiet line about something that was done. Click it to open or close it
+/// when `open` is given.
+pub fn step_row(ui: &mut Ui, text: &str, s: Step, open: Option<bool>) -> Response {
     let p = pal(ui);
     let sense = if open.is_some() {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
-    let over = open.is_some() && (hot(&r) || r.has_focus());
-    let ink = if over { p.on_ink } else { p.ink };
-    if over {
-        slab(ui.painter(), rect.with_min_x(rect.left() + 48.0), p.ink);
-    }
-    ui.painter().rect_filled(
-        Rect::from_x_y_ranges(rect.x_range(), rect.bottom() - 2.0..=rect.bottom()),
-        0.0,
-        p.ink,
-    );
-    line(ui.painter(), rect.left(), rect.y_range());
-    stop(ui, rect.left(), rect.center().y, s);
-    let mut right = rect.right() - PAD;
-    let word = match open {
-        Some(true) => format!("{} \u{2212}", s.word()),
-        Some(false) => format!("{} +", s.word()),
-        None => s.word().to_string(),
-    };
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), sense);
     let y = rect.center().y;
-    let font = semi(13.5);
-    let faint = if over { p.on_ink } else { p.muted };
-    right = ui
+    sign(ui, pos2(rect.left() + 8.0, y), s);
+    let ink = if open.is_some() && hot(ui, &r) {
+        p.ink
+    } else {
+        p.muted
+    };
+    let after = match s {
+        Step::Failed => "Didn't work",
+        Step::Denied => "Denied",
+        _ => "",
+    };
+    let after = ui
         .painter()
-        .text(
-            pos2(right, y),
-            Align2::RIGHT_CENTER,
-            word,
-            font.clone(),
-            faint,
-        )
-        .left()
-        - 12.0;
-    if risky {
-        let g = ui.painter().layout_no_wrap("Risky".into(), font, INK);
-        let tag = Rect::from_min_max(
-            pos2(right - g.size().x - 14.0, y - 12.0),
-            pos2(right, y + 12.0),
-        );
-        slab(ui.painter(), tag, CORAL);
-        ui.painter().galley(tag.center() - g.size() / 2.0, g, INK);
-        right = tag.left() - 12.0;
+        .layout_no_wrap(after.into(), semi(14.0), p.danger);
+    let mut room = rect.width() - BESIDE - 24.0;
+    if s == Step::Failed || s == Step::Denied {
+        room -= after.size().x + 10.0;
     }
-    let left = rect.left() + BESIDE;
-    let mut j = LayoutJob::simple_singleline(summary.into(), semi(15.0), ink);
-    j.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(20.0));
+    let mut j = LayoutJob::simple_singleline(text.into(), regular(15.0), ink);
+    j.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
     let g = ui.painter().layout_job(j);
-    ui.painter()
-        .galley(pos2(left, y - g.size().y / 2.0), g, ink);
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, summary));
-    r
+    let mut x = rect.left() + BESIDE;
+    let gw = g.size().x;
+    ui.painter().galley(pos2(x, y - g.size().y / 2.0), g, ink);
+    x += gw + 10.0;
+    if s == Step::Failed || s == Step::Denied {
+        let ink = if s == Step::Failed { p.danger } else { p.muted };
+        let w = after.size().x;
+        let at = pos2(x, y - after.size().y / 2.0);
+        ui.painter().galley_with_override_text_color(at, after, ink);
+        x += w + 10.0;
+    }
+    if let Some(open) = open
+        && (open || hot(ui, &r) || r.has_focus())
+    {
+        let i = if open { Icon::Down } else { Icon::Right };
+        icon(ui.painter(), pos2(x + 4.0, y), 14.0, i, ink);
+    }
+    focus_ring(ui, &r, rect, 8.0);
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+    if open.is_some() {
+        r.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        r
+    }
 }
 
-/// Lay `body` out beside the line, no wider than is good to read.
-pub fn beside<R>(ui: &mut Ui, y: (i8, i8), body: impl FnOnce(&mut Ui) -> R) -> (R, Rect) {
-    const READ: f32 = 700.0;
-    let r = Frame::new()
-        .inner_margin(Margin {
-            left: BESIDE as i8,
-            right: PAD as i8,
-            top: y.0,
-            bottom: y.1,
-        })
+/// Text on a surface: the insides of a step.
+pub fn well<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .fill(pal(ui).surface)
+        .corner_radius(12.0)
+        .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width().min(READ));
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             body(ui)
-        });
-    (r.inner, r.response.rect.with_max_x(ui.max_rect().right()))
-}
-
-/// How far a slab has come down since it was first seen, 0 to 1. Fast, then a
-/// dead stop.
-pub fn landing(ui: &Ui, id: egui::Id) -> f32 {
-    let now = ui.input(|i| i.time);
-    let from = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
-    let t = ((now - from) / 0.14).min(1.0) as f32;
-    if t < 1.0 {
-        ui.ctx().request_repaint();
-    }
-    t * t
-}
-
-/// Text that can be selected, at a fixed place, on paint.
-pub fn words(ui: &mut Ui, at: egui::Pos2, g: Arc<Galley>, color: Color32) {
-    ui.scope(|ui| {
-        ui.visuals_mut().override_text_color = Some(color);
-        if color == Color32::WHITE {
-            ui.visuals_mut().selection.bg_fill = INK;
-        }
-        let rect = Rect::from_min_size(at, g.size());
-        ui.put(
-            rect,
-            egui::Label::new(g)
-                .halign(egui::Align::Min)
-                .selectable(true),
-        );
-    });
+        })
+        .inner
 }

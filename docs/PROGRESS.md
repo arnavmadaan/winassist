@@ -1,5 +1,22 @@
 # Progress log
 
+## 2026-12-24 · Minimal redesign
+
+**Done**
+- New, simpler look for the chat, approvals, alarms, Settings, pairing, the
+  pop-up and the phone page: [features/look.md](features/look.md), ADR-059.
+  What the app does is unchanged.
+- Settings has six tabs (folders moved to Safety, updates to General, token
+  use to Model). Rare options are folded. The save bar shows only after a change.
+- Messages that point to a setting use its new name.
+
+**Verified:** unit tests, and Linux runs of the chat (light and dark), first
+start, pairing, pop-up, voice, and the phone page (chat, approvals, screen,
+touch, settings, voice), in windows from 380 to 1280 px wide. The Windows
+checks run in CI.
+
+**Not verified:** a real phone, Windows 10, high-contrast mode.
+
 ## 2026-12-22 · Slow temporary addresses
 
 - The QR code for a temporary address is shown only once the address works.
@@ -8,6 +25,7 @@
 - `demo -- <port> --tunnel` runs the demo server over a real quick tunnel.
 - The Windows phone test falls back to Wi-Fi mode after two minutes and now
   prints a warning when it does, because that run says nothing about the tunnel.
+
 ## 2026-12-22 · Brutalist redesign
 
 **Done**

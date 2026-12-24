@@ -18,7 +18,7 @@ or a full path. Aliases: `home`, `desktop`, `documents`, `downloads`,
 
 ## Sandbox
 
-Everything is checked against **Allowed folders** in Settings (default: your
+Everything is checked against **Folders it may use** in Settings → Safety (default: your
 user profile). See [SECURITY.md](../SECURITY.md).
 
 ## Example prompts

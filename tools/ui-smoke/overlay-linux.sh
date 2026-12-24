@@ -21,12 +21,12 @@ sleep 5
 shot() { import -window root "$OUT/$1.png"; }
 OW=$(xdotool search --name WinAssist | tail -1)   # the overlay (newest window)
 shot 01-overlay
-xdotool mousemove 63 127 click 1; sleep 2; shot 02-fix-grammar      # Fix grammar
-xdotool mousemove 60 425 click 1; sleep 2; shot 03-replaced          # Replace
+xdotool mousemove 75 140 click 1; sleep 2; shot 02-fix-grammar      # Fix grammar
+xdotool mousemove 65 421 click 1; sleep 2; shot 03-replaced          # Replace
 xdotool windowfocus --sync "$OW"
 xdotool mousemove 215 34 click 1; sleep 0.3
 xdotool type --window "$OW" --delay 30 "turn on dark mode"
-xdotool mousemove 100 473 click 1; sleep 0.3                         # Let it use the app
+xdotool mousemove 100 472 click 1; sleep 0.3                         # Let it use the app
 xdotool mousemove 526 34 click 1; sleep 4; shot 04-agent             # Send
 xdotool mousemove 215 34 click 1; sleep 0.3
 xdotool type --window "$OW" --delay 30 "clear the inbox"
