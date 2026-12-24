@@ -11,17 +11,18 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient,
 Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives @"
 using System; using System.Drawing; using System.Runtime.InteropServices;
 public static class PaintTest {
+  [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
   public static void Click(int x, int y) {
-    SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
-    mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80);
-    mouse_event(4, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(400);
+    SetCursorPos(x, y); Sleep(150);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); Sleep(80);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero); Sleep(400);
   }
   public static void CtrlAlt(byte vk) {
-    foreach (byte k in new byte[] { 0x11, 0x12, vk }) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
-    foreach (byte k in new byte[] { vk, 0x12, 0x11 }) { keybd_event(k, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
+    foreach (byte k in new byte[] { 0x11, 0x12, vk }) { keybd_event(k, 0, 0, UIntPtr.Zero); Sleep(60); }
+    foreach (byte k in new byte[] { vk, 0x12, 0x11 }) { keybd_event(k, 0, 2, UIntPtr.Zero); Sleep(60); }
   }
   // Middle of the first white block at least 30 pixels high in a column, or 0.
   public static int White(Bitmap a, int x, int y0, int y1) {
