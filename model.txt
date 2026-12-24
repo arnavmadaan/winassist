@@ -1,0 +1,128 @@
+app_open {"target": "mspaint"}
+  after: {}
+window_wait {"text": "paint", "timeout_secs": 30}
+  after: {'opened': 'mspaint', 'pid': 1212}
+screen_find {"text": "Rectangle"}
+  after: {'app': 'mspaint.exe', 'ok': True, 'title': 'Untitled - Paint'}
+ui_click {"ref": "e1"}
+  after: e1 listitem "Rectangle"
+e2 listitem "Rounded rectangle"
+
+screen_snapshot {}
+  after: {'focused_after': 'pane "Ribbon" focused', 'method': 'invoke', 'ok': True, 'window_title_after': 'Untitled - Paint'}
+input_drag {"points": [{"x": 25, "y": 30}, {"x": 60, "y": 70}], "ref": "e73"}
+  after: window "Untitled - Paint" [win32: mspaint.exe]
+  pane "UIRibbonDockTop"
+    pane "Ribbon"
+      pane "Ribbon"
+        pane "Ribbon"
+          e3 toolbar "Quick Access"
+            e4 button "Save"
+            e5 button "Undo" disabled
+            e6 button "Redo" disabled
+          e7 button "Customize Quick Access"
+          e8 button "File tab" expandable
+          e9 tablist "Ribbon tabs" value="Ribbon tabs list"
+            e10 tab "Home" selected
+            e11 tab "View"
+          e12 button "Minimize the Ribbon"
+          e13 button "Help"
+          e14 pane "Lower Ribbon"
+            custom "Home"
+              e15 toolbar "Clipboard" value="Group"
+                group "Paste"
+                  e16 splitbutton "Paste" value="Paste (Ctrl+V)" expandable disabled
+                  e17 splitbutton "Paste" expandable
+                e18 button "Cut" disabled
+                e19 button "Copy" disabled
+              e20 toolbar "Image" value="Group"
+                group "Select"
+                  e21 splitbutton "Select" value="Selection" expandable
+                  e22 splitbutton "Select" expandable
+                e23 button "Crop" disabled
+                e24 button "Resize"
+                e25 splitbutton "Rotate" expandable
+              e26 toolbar "Tools" value="Group"
+                e27 button "Pencil"
+                e28 button "Fill with color"
+                e29 button "Text"
+                e30 button "Eraser"
+                e31 button "Color picker"
+                e32 button "Magnifier"
+              e33 toolbar value="Group"
+                group "Brushes"
+                  e34 splitbutton "Brushes" expandable
+                  e35 button "Brushes" expandable
+              e36 toolbar "Shapes" value="Group"
+                e37 group "Shapes" value="Rectangle"
+                  e38 list "Shapes" value="Rectangle"
+                    e39 listitem "Line"
+                    e40 listitem "Curve"
+                    e41 listitem "Oval"
+                    e42 listitem "Rectangle" selected
+                    e43 listitem "Rounded rectangle"
+                    e44 listitem "Polygon"
+                    e45 listitem "Triangle"
+                    e46 listitem "Right triangle"
+                    e47 listitem "Diamond"
+                    e48 listitem "Pentagon"
+                    e49 listitem "Hexagon"
+                    e50 listitem "Right arrow"
+                    e51 listitem "Left arrow"
+                    e52 listitem "Up arrow"
+                    e53 listitem "Down arrow"
+                    e54 listitem "Four-point star"
+                    e55 listitem "Five-point star"
+                    e56 listitem "Six-point star"
+                    e57 listitem "Rounded rectangular callout"
+                    e58 listitem "Oval callout"
+                    e59 listitem "Cloud callout"
+                  e62 button "Row up" disabled
+                  e63 button "Row down"
+                  e64 button "Shapes" expandable
+                e65 splitbutton "Outline" expandable
+                e66 splitbutton "Fill" expandable
+              e67 toolbar value="Group"
+                e68 splitbutton "Size" expandable
+              e69 toolbar "Colors" value="Group"
+                e70 button "Color 1"
+                e71 button "Color 2"
+                e72 button "Edit colors"
+  e73 pane "Using Rectangle tool on Canvas" open area 1520x683
+  e74 pane
+  e75 statusbar
+    e76 text "100%"
+    e77 button "Zoom out"
+    e78 slider "Zoom slider" value="100%"
+      e79 button "Page left"
+      e80 thumb "Position"
+      e81 button "Page right"
+    e82 button "Zoom in"
+    e83 text "756, 281\u200fpx"
+    e84 text
+    e85 text "1152 × 648\u200fpx"
+    e86 text
+    e87 text
+    e88 text
+  e89 titlebar value="Untitled - Paint"
+    e90 menubar "System"
+      e91 menuitem "System" expandable
+    e92 button "Minimize"
+    e93 button "Maximize"
+    e94 button "Close"
+
+done {}
+  after: {'ok': True, 'screenshot': {'height': 721, 'note': 'fresh screenshot after the action', 'width': 1280}}
+window_wait {"text": "paint"}
+  after: {}
+screen_find {"text": "Pencil"}
+  after: {'app': 'mspaint.exe', 'ok': True, 'title': 'Untitled - Paint'}
+ui_click {"ref": "e95"}
+  after: e95 button "Pencil"
+
+screen_screenshot {"marks": false}
+  after: {'focused_after': 'pane "Ribbon" focused', 'method': 'invoke', 'ok': True, 'window_title_after': 'Untitled - Paint'}
+input_drag {"points": [{"x": 256, "y": 447}, {"x": 268, "y": 465}, {"x": 281, "y": 482}, {"x": 294, "y": 495}, {"x": 307, "y": 503}, {"x": 320, "y": 504}, {"x": 332, "y": 499}, {"x": 345, "y": 488}, {"x": 358, "y": 473}, {"x": 371, "y": 455}, {"x": 384, "y": 436}, {"x": 396, "y": 418}, {"x": 409, "y": 403}, {"x": 422, "y": 393}, {"x": 435, "y": 389}, {"x": 448, "y": 391}, {"x": 460, "y": 400}, {"x": 473, "y": 413}, {"x": 486, "y": 430}, {"x": 499, "y": 449}, {"x": 512, "y": 468}, {"x": 524, "y": 484}, {"x": 537, "y": 497}, {"x": 550, "y": 503}, {"x": 563, "y": 504}, {"x": 576, "y": 498}, {"x": 588, "y": 486}, {"x": 601, "y": 470}, {"x": 614, "y": 452}, {"x": 627, "y": 433}, {"x": 640, "y": 415}, {"x": 652, "y": 401}, {"x": 665, "y": 392}, {"x": 678, "y": 389}, {"x": 691, "y": 392}, {"x": 704, "y": 401}, {"x": 716, "y": 416}, {"x": 729, "y": 433}, {"x": 742, "y": 452}, {"x": 755, "y": 471}, {"x": 768, "y": 487}]}
+  after: {'height': 721, 'marks': [], 'note': 'Box label N = ref eN (from a fresh snapshot). input_* tools take pixel coordinates in this image.', 'width': 1280}
+done {}
+  after: {'ok': True, 'screenshot': {'height': 721, 'note': 'fresh screenshot after the action', 'width': 1280}}
