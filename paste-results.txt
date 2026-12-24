@@ -1,0 +1,4 @@
+key box: Ctrl+V: True
+key box: right-click, Paste: True
+chat box: Ctrl+V: True
+chat box: Ctrl+C reaches other programs: True

@@ -1,0 +1,7 @@
+
+PASS probe-sees-notepad foreground window is Notepad
+PASS probe-selection selection: EditControl editable=true whole=true "hey can u send me the report by tmrw, thx"
+PASS overlay-opens overlay window at 444,181,560,258
+PASS fix-grammar-pressed 
+PASS replace-pressed 
+PASS notepad-replaced notepad now says: Hey, can you send me the report by tomorrow? Thanks.
