@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/assistant-core", "crates/assistant-tools", "crates/assistant-screen", "crates/assistant-remote", "crates/assistant-update", "crates/assistant-app"]
 
 [workspace.package]
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 edition = "2024"
 license = "MIT"
 
