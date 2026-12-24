@@ -1,5 +1,19 @@
 # Progress log
 
+## 2026-12-24 · A wrong address no longer looks like endless work
+
+- With text that isn't a web address as the model's Address, the request task
+  crashed and the chat showed "Working" forever. The Address is now checked on
+  save, on the PC and from the phone, and again before a request.
+- Any other crash during a reply now ends it with an error, and crashes are
+  written to `winassist.log`.
+- "Think before answering" works with DeepInfra (Custom, address
+  `https://api.deepinfra.com/v1/openai`), whose models think by default.
+  Not tried with a real DeepInfra key.
+- `paste.ps1` holds its keys for a moment, as a person does. With `SendKeys`,
+  which releases them in the same instant, Ctrl was sometimes lost and the copy
+  check failed. The copy itself was fine whenever Ctrl+C arrived.
+
 ## 2026-12-24 · Paste works (0.2.0-beta.3)
 
 - Nothing copied in another program could be pasted into WinAssist, and text

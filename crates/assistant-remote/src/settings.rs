@@ -63,10 +63,9 @@ impl ConfigUpdate {
             return Err("Enter a model name.".into());
         }
         let url = p.base_url.trim();
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 300 {
-            return Err(
-                "The base URL must start with https:// (or http:// for a local server).".into(),
-            );
+        assistant_core::llm::check_address(url)?;
+        if url.len() > 300 {
+            return Err("That address is too long.".into());
         }
         let mut roots = vec![];
         for r in &self.allowed_roots {

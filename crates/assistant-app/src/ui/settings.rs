@@ -4,6 +4,7 @@ use super::chat::HEAD;
 use super::*;
 use crate::release_ui;
 use crate::theme::{self, BLUE, Icon, Kind, pal};
+use assistant_core::llm::check_address;
 use eframe::egui::{Frame, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -56,6 +57,19 @@ fn tab_button(ui: &mut egui::Ui, name: &str, on: bool) -> bool {
     );
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Short, to fit the save bar.
+fn check_addresses(cfg: &Config) -> Result<(), String> {
+    let v = &cfg.voice;
+    let voice = v.service == SpeechService::Custom && !v.base_url.trim().is_empty();
+    if check_address(&cfg.provider.base_url).is_err() {
+        Err("The model's Address must be a web address, starting with https://".into())
+    } else if voice && check_address(&v.base_url).is_err() {
+        Err("The Voice address must be a web address, starting with https://".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// A password field with a save button beside it. True when it was pressed.
@@ -228,6 +242,10 @@ impl App {
             && let Err(e) =
                 crate::release_ui::save_phone_address(&mut d.cfg.remote, &mut d.token_input)
         {
+            d.status = e;
+            save = false;
+        }
+        if save && let Err(e) = check_addresses(&d.cfg) {
             d.status = e;
             save = false;
         }
