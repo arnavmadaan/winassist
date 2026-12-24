@@ -241,8 +241,14 @@ pub fn line(n: &UiNode) -> String {
     if n.read_only && matches!(n.kind, ControlKind::Edit | ControlKind::Document) {
         s.push_str(" readonly");
     }
-    // Only big empty areas get this far, see `refs::is_surface`.
-    if n.node_ref.is_some() && n.name.is_empty() && n.kind.is_container() && !n.rect.is_empty() {
+    // Somewhere to draw or point, see `refs::is_surface`. A toolbar's own
+    // rectangle is not: Paint's "Brushes" group is an unnamed container too.
+    if n.node_ref.is_some()
+        && n.kind.is_container()
+        && n.children.is_empty()
+        && n.rect.w >= 150
+        && n.rect.h >= 150
+    {
         s.push_str(&format!(" open area {}x{}", n.rect.w, n.rect.h));
     }
     s
@@ -268,7 +274,7 @@ pub fn clean(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use crate::refs::{RefTable, assign_tree};
-    use assistant_core::screen::{AppKind, Rect};
+    use assistant_core::screen::{AppKind, NodeRef, Rect};
 
     fn settings_fixture() -> Snapshot {
         let json = include_str!("../tests/fixtures/settings.json");
@@ -291,6 +297,20 @@ mod tests {
             root,
             truncated: false,
         }
+    }
+
+    #[test]
+    fn a_canvas_is_listed_as_an_open_area_and_a_toolbar_is_not() {
+        // As in Paint: the canvas has a name, the "Brushes" group has none.
+        let mut canvas = UiNode::new(ControlKind::Pane, "Using Rectangle tool on Canvas");
+        canvas.rect = Rect::new(0, 200, 1152, 648);
+        canvas.node_ref = Some(NodeRef::new(1));
+        assert!(line(&canvas).ends_with("open area 1152x648"));
+        let mut group = UiNode::new(ControlKind::ToolBar, "");
+        group.rect = Rect::new(0, 0, 357, 189);
+        group.node_ref = Some(NodeRef::new(2));
+        group.children = vec![UiNode::new(ControlKind::Button, "Brushes")];
+        assert!(!line(&group).contains("open area"));
     }
 
     #[test]

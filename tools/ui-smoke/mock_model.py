@@ -4,7 +4,7 @@ import json, http.server, datetime, math, os, sys, re, base64
 SHOWN = os.environ.get("MOCK_PICTURES")
 def note(name, args, last):
     print(name, json.dumps(args), file=sys.stderr)
-    print("  after:", str(last.get("results") or last.get("outline") or last)[:3000], file=sys.stderr, flush=True)
+    print("  after:", str(last.get("results") or last.get("outline") or last)[:12000], file=sys.stderr, flush=True)
 def keep_picture(raw):
     urls = re.findall(r"data:image/(\w+);base64,([A-Za-z0-9+/=]+)", raw)
     if SHOWN and urls:
