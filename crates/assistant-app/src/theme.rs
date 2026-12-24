@@ -791,6 +791,43 @@ pub fn text_box(s: &mut String) -> egui::TextEdit<'_> {
         .desired_width(f32::INFINITY)
 }
 
+/// Right-click menu with "Paste" for every text box in this window. Call once
+/// per frame, before the window's contents, which then get the text.
+pub fn paste_menu(ctx: &egui::Context) {
+    let key = egui::Id::unique("paste-menu-for");
+    let is_text = |id: &egui::Id| egui::text_edit::TextEditState::load(ctx, *id).is_some();
+    if ctx.input(|i| i.pointer.secondary_clicked())
+        && let Some(id) = ctx.interaction_snapshot(|s| s.clicked).filter(is_text)
+    {
+        ctx.data_mut(|d| d.insert_temp(key, id));
+    }
+    let Some(edit) = ctx
+        .data(|d| d.get_temp::<egui::Id>(key))
+        .and_then(|id| ctx.read_response(id))
+    else {
+        return;
+    };
+    let picked = key.with("text");
+    if let Some(text) = ctx.data_mut(|d| d.remove_temp::<String>(picked)) {
+        edit.request_focus();
+        ctx.input_mut(|i| i.events.push(egui::Event::Paste(text)));
+    }
+    edit.context_menu(|ui| {
+        if ui.button("Paste").clicked() {
+            // Not `ViewportCommand::RequestPaste`: eframe ignores it in the pop-up.
+            match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                // Kept for the next frame: this click still takes the focus away.
+                Ok(text) => {
+                    ctx.data_mut(|d| d.insert_temp(picked, text.replace("\r\n", "\n")));
+                    ctx.request_repaint();
+                }
+                Err(e) => tracing::warn!("paste: {e}"),
+            }
+            ui.close();
+        }
+    });
+}
+
 // ------------------------------------------------------------- the bar
 
 /// Space left and right of a column `width` wide at most, in `ui`.
