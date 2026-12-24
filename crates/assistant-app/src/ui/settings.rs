@@ -37,24 +37,25 @@ fn dirty(d: &SettingsDraft, cfg: &Config) -> bool {
 
 fn tab_button(ui: &mut egui::Ui, name: &str, on: bool) -> bool {
     let p = pal(ui);
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
-    let over = r.hovered() || r.has_focus();
-    if on || over {
-        let fill = if on { p.surface } else { p.hover };
-        ui.painter().rect_filled(rect, 11.0, fill);
-    }
-    let (font, ink) = if on {
-        (theme::semi(16.0), p.ink)
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+    let ink = if on || r.hovered() || r.has_focus() {
+        let fill = if on { p.ink } else { p.muted };
+        ui.painter().rect_filled(rect, 0.0, fill);
+        if on {
+            theme::sink(ui.painter(), rect.with_max_y(rect.bottom() - theme::WALL));
+        }
+        p.on_ink
     } else {
-        (theme::regular(16.0), p.muted)
+        p.ink
     };
     ui.painter().text(
-        rect.left_center() + vec2(14.0, 0.0),
+        rect.left_center() + vec2(16.0, -1.0),
         egui::Align2::LEFT_CENTER,
         name,
-        font,
+        theme::semi(15.5),
         ink,
     );
+    theme::floor(ui, rect);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -74,18 +75,8 @@ fn check_addresses(cfg: &Config) -> Result<(), String> {
 
 /// A password field with a save button beside it. True when it was pressed.
 fn key_field(ui: &mut egui::Ui, value: &mut String, hint: &str, save: &str) -> bool {
-    ui.horizontal(|ui| {
-        let button = theme::button_width(ui, save);
-        let w = ui.available_width() - button - 8.0;
-        ui.add(
-            theme::text_box(value)
-                .password(true)
-                .hint_text(hint)
-                .desired_width(w),
-        );
-        theme::button(ui, save, Kind::Secondary).clicked() && !value.trim().is_empty()
-    })
-    .inner
+    let text = theme::text_box(value).password(true).hint_text(hint);
+    theme::text_and_button(ui, text, save) && !value.trim().is_empty()
 }
 
 impl App {
@@ -106,20 +97,19 @@ impl App {
             .show(ui, |ui| {
                 let size = vec2(ui.available_width(), HEAD);
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                let at = Rect::from_center_size(
-                    pos2(rect.left() + 32.0, rect.center().y),
-                    Vec2::splat(36.0),
-                );
-                if theme::round(ui, at, Icon::Back, "Back to chat", Kind::Quiet).clicked() {
+                let at = Rect::from_min_size(rect.min, Vec2::splat(HEAD - theme::WALL));
+                if theme::block(ui, at, Icon::Back, "Back to chat", Kind::Quiet).clicked() {
                     open = false;
                 }
+                theme::side(ui, at.translate(vec2(at.width(), 0.0)));
                 ui.painter().text(
-                    pos2(at.right() + 8.0, rect.center().y),
+                    pos2(at.right() + 19.0, at.center().y),
                     egui::Align2::LEFT_CENTER,
                     "Settings",
-                    theme::semi(17.0),
+                    theme::display(17.0),
                     p.ink,
                 );
+                theme::floor(ui, rect);
             });
         // The bar is only here when there is something to save.
         if changed || !d.status.is_empty() {
@@ -137,14 +127,15 @@ impl App {
                         return;
                     }
                     theme::bar(ui, BLUE, |ui| {
-                        let size = vec2(ui.available_width(), 64.0);
+                        let size = vec2(ui.available_width(), theme::BAR);
                         let (mut bar, _) = ui.allocate_exact_size(size, Sense::hover());
-                        bar = bar.shrink2(vec2(12.0, 11.0));
                         let mut press = |label: &str, kind| {
-                            let w = theme::button_width(ui, label) + 10.0;
+                            let w = theme::button_width(ui, label) + 22.0;
                             let rect = bar.with_min_x(bar.right() - w);
-                            bar.max.x -= w + 8.0;
-                            theme::button_at(ui, rect, label, kind, theme::semi(16.0)).clicked()
+                            bar.max.x -= w;
+                            let hit = theme::button_at(ui, rect, label, kind, theme::semi(16.0));
+                            theme::side(ui, rect);
+                            hit.clicked()
                         };
                         save = press("Save", Kind::OnBar);
                         if press("Discard", Kind::OnBarQuiet) {
@@ -155,33 +146,37 @@ impl App {
                         } else {
                             &d.status
                         };
-                        let room = bar.width() - 20.0;
+                        let room = bar.width() - 2.0 * theme::PAD;
                         let g = ui.painter().layout(
                             text.into(),
                             theme::regular(16.0),
                             Color32::WHITE,
                             room,
                         );
-                        let at = pos2(bar.left() + 10.0, bar.center().y - g.size().y / 2.0);
+                        let at = pos2(bar.left() + theme::PAD, bar.center().y - g.size().y / 2.0);
                         ui.painter().galley(at, g, Color32::WHITE);
                     });
                 });
         }
         // Narrow windows get narrower tabs.
         let wide = ui.available_width() > 500.0;
-        let (tabs, gap) = if wide { (140.0, 26.0) } else { (100.0, 14.0) };
+        let (tabs, gap) = if wide { (142.0, 24i8) } else { (100.0, 14i8) };
         egui::Panel::left("settings-tabs")
             .resizable(false)
             .show_separator_line(false)
-            .exact_size(tabs + 14.0 + gap)
+            .exact_size(tabs)
             .frame(Frame::new().inner_margin(Margin {
-                left: 14,
-                right: gap as i8,
-                top: 6,
-                bottom: 0,
+                right: theme::WALL as i8,
+                ..Margin::ZERO
             }))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let all = ui.max_rect();
+                theme::side(
+                    ui,
+                    all.with_min_x(all.right())
+                        .with_max_x(all.right() + theme::WALL),
+                );
                 for (tab, name) in TABS {
                     if tab_button(ui, name, d.tab == tab) {
                         d.tab = tab;
@@ -195,12 +190,12 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     // A readable width.
-                    ui.set_max_width(ui.available_width().min(560.0));
+                    ui.set_max_width(ui.available_width().min(580.0));
                     Frame::new()
                         .inner_margin(Margin {
-                            left: 0,
+                            left: gap,
                             right: 24,
-                            top: 10,
+                            top: 20,
                             bottom: 0,
                         })
                         .show(ui, |ui| {
@@ -456,9 +451,9 @@ impl App {
             theme::loose(ui, |ui| {
                 ui.columns(2, |c| {
                     theme::field(&mut c[0], "Open it");
-                    c[0].add(theme::text_box(&mut o.hotkey));
+                    theme::typed(&mut c[0], theme::text_box(&mut o.hotkey));
                     theme::field(&mut c[1], "Stop everything");
-                    c[1].add(theme::text_box(&mut o.stop_hotkey));
+                    theme::typed(&mut c[1], theme::text_box(&mut o.stop_hotkey));
                 });
                 if let Some(e) = &self.hotkey_error {
                     theme::message(ui, pal(ui).danger, &format!("Hotkey problem: {e}"));
@@ -592,7 +587,7 @@ impl App {
         let mut toggled = false;
         let win = ctx.content_rect();
         let modal = theme::dock(ctx, "winassist-pair", BLUE, |ui| {
-            let big = |t: &str| RichText::new(t).font(theme::semi(22.0));
+            let big = |t: &str| RichText::new(t).font(theme::display(22.0));
             let link = match &p.link {
                 Ok(link) if !used => link,
                 other => {
@@ -608,6 +603,7 @@ impl App {
                     }
                     ui.add_space(8.0);
                     open &= !theme::button(ui, "Close", Kind::OnBar).clicked();
+                    ui.add_space(20.0);
                     return;
                 }
             };
@@ -619,7 +615,7 @@ impl App {
             let size = vec2(ui.available_width(), side);
             let (row, _) = ui.allocate_exact_size(size, Sense::hover());
             let code = Rect::from_min_size(row.min, Vec2::splat(side));
-            ui.painter().rect_filled(code, 16.0, Color32::WHITE);
+            ui.painter().rect_filled(code, 0.0, Color32::WHITE);
             if let Some(t) = &p.qr {
                 egui::Image::new(t).paint_at(ui, code.shrink(10.0));
             }
@@ -669,7 +665,7 @@ fn model(ui: &mut egui::Ui, d: &mut SettingsDraft) {
     let stored = secrets::get(d.cfg.provider.kind);
     let kind = d.cfg.provider.kind;
     if stored.is_none() && kind != ProviderKind::Custom {
-        ui.label(RichText::new("One key and you're set").font(theme::semi(26.0)));
+        ui.label(RichText::new("One key and you're set").font(theme::display(25.0)));
         ui.label("WinAssist thinks with a model you pick. Paste its API key below. It is only saved on this PC.");
         ui.add_space(24.0);
     }
@@ -721,7 +717,7 @@ fn model(ui: &mut egui::Ui, d: &mut SettingsDraft) {
     });
     let address = |ui: &mut egui::Ui, d: &mut SettingsDraft| {
         theme::field(ui, "Address");
-        ui.add(theme::text_box(&mut d.cfg.provider.base_url));
+        theme::typed(ui, theme::text_box(&mut d.cfg.provider.base_url));
     };
     theme::group(ui, "Model", |ui| {
         theme::loose(ui, |ui| {
@@ -735,7 +731,7 @@ fn model(ui: &mut egui::Ui, d: &mut SettingsDraft) {
                     d.cfg.provider.model = pick.to_string();
                 }
             }
-            ui.add(theme::text_box(&mut d.cfg.provider.model));
+            theme::typed(ui, theme::text_box(&mut d.cfg.provider.model));
             if d.cfg.provider.kind == ProviderKind::Custom {
                 address(ui, d);
             }
@@ -801,7 +797,8 @@ fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
             }
             if service == SpeechService::Custom {
                 theme::field(ui, "Address");
-                ui.add(
+                theme::typed(
+                    ui,
                     theme::text_box(&mut d.cfg.voice.base_url)
                         .hint_text("http://localhost:8000/v1"),
                 );
@@ -811,7 +808,10 @@ fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
                 SpeechService::OpenAi | SpeechService::Groq | SpeechService::Custom
             ) {
                 theme::field(ui, "Speech model");
-                ui.add(theme::text_box(&mut d.cfg.voice.model).hint_text(service.default_model()));
+                theme::typed(
+                    ui,
+                    theme::text_box(&mut d.cfg.voice.model).hint_text(service.default_model()),
+                );
             }
             if service != SpeechService::Auto {
                 theme::field(ui, &format!("{} key", service.label()));
@@ -835,7 +835,7 @@ fn voice(ui: &mut egui::Ui, d: &mut SettingsDraft) {
             );
             theme::loose(ui, |ui| {
                 theme::field(ui, "Talk shortcut");
-                ui.add(theme::text_box(&mut d.cfg.voice.hotkey));
+                theme::typed(ui, theme::text_box(&mut d.cfg.voice.hotkey));
                 theme::note(ui, "Works in any app. Leave it empty for none.");
             });
         });
@@ -859,23 +859,16 @@ fn folders(ui: &mut egui::Ui, d: &mut SettingsDraft) {
             d.cfg.allowed_roots.remove(i);
         }
         theme::loose(ui, |ui| {
-            ui.horizontal(|ui| {
-                let w = ui.available_width() - theme::button_width(ui, "Add folder") - 8.0;
-                ui.add(
-                    theme::text_box(&mut d.new_root)
-                        .hint_text("C:\\Users\\you\\Documents")
-                        .desired_width(w),
-                );
-                if theme::button(ui, "Add folder", Kind::Secondary).clicked() {
-                    let path = PathBuf::from(d.new_root.trim());
-                    if path.is_dir() {
-                        d.cfg.allowed_roots.push(path);
-                        d.new_root.clear();
-                    } else {
-                        d.status = "That folder does not exist.".into();
-                    }
+            let text = theme::text_box(&mut d.new_root).hint_text("C:\\Users\\you\\Documents");
+            if theme::text_and_button(ui, text, "Add folder") {
+                let path = PathBuf::from(d.new_root.trim());
+                if path.is_dir() {
+                    d.cfg.allowed_roots.push(path);
+                    d.new_root.clear();
+                } else {
+                    d.status = "That folder does not exist.".into();
                 }
-            });
+            }
         });
     });
 }

@@ -163,6 +163,7 @@ fn main() -> anyhow::Result<()> {
             area.top() + ((area.height() - height - 40.0) / 2.0).max(0.0),
         ]);
     }
+    let (width, height_px, rgba) = icon::pixels(icon::WINDOW);
     let options = eframe::NativeOptions {
         viewport: viewport
             .with_title("WinAssist")
@@ -170,9 +171,9 @@ fn main() -> anyhow::Result<()> {
             .with_min_inner_size([380.0, 420.0])
             .with_visible(!background)
             .with_icon(egui::IconData {
-                rgba: icon::rgba(),
-                width: icon::SIZE,
-                height: icon::SIZE,
+                rgba,
+                width,
+                height: height_px,
             }),
         ..Default::default()
     };

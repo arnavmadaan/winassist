@@ -145,7 +145,7 @@ fn job(ui: &Ui, text: &str, size: f32, color: Color32) -> LayoutJob {
         );
         f.line_height = Some((size * 1.45).round());
         if code {
-            f.background = p.hover;
+            f.background = p.surface;
         }
         j.append(s, 0.0, f);
     }
@@ -180,7 +180,7 @@ pub fn show(ui: &mut Ui, text: &str, size: f32) {
             Block::Code(c) => {
                 Frame::new()
                     .fill(p.surface)
-                    .corner_radius(12.0)
+                    .stroke(egui::Stroke::new(2.0, p.ink))
                     .inner_margin(Margin::symmetric(14, 11))
                     .show(ui, |ui| {
                         ScrollArea::horizontal()

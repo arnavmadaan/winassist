@@ -160,7 +160,7 @@ impl Voice {
 
     /// The microphone button on a bar.
     pub fn button(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: Target) {
-        if theme::round(ui, rect, Icon::Mic, "Speak", Kind::OnBarQuiet).clicked() {
+        if theme::block(ui, rect, Icon::Mic, "Speak", Kind::OnBarQuiet).clicked() {
             self.toggle(target);
         }
     }
@@ -173,17 +173,14 @@ impl Voice {
         };
         let (transcribing, started) = (a.transcribing, a.started);
         let level = f32::from_bits(a.control.level.load(Ordering::Relaxed));
-        let mut end = egui::Rect::from_center_size(
-            egui::pos2(bar.right() - 32.0, bar.center().y),
-            egui::Vec2::splat(44.0),
-        );
+        let mut end = bar.with_min_x(bar.right() - theme::BAR);
         if !transcribing {
-            if theme::round(ui, end, Icon::Check, "Done", Kind::OnBar).clicked() {
+            if theme::block(ui, end, Icon::Check, "Done", Kind::OnBar).clicked() {
                 self.finish();
             }
-            end = end.translate(egui::vec2(-48.0, 0.0));
+            end = end.translate(egui::vec2(-theme::BAR, 0.0));
         }
-        if theme::round(ui, end, Icon::Cross, "Cancel", Kind::OnBarQuiet).clicked() {
+        if theme::block(ui, end, Icon::Cross, "Cancel", Kind::OnBarQuiet).clicked() {
             self.cancel();
         }
         let text = if transcribing {
@@ -192,7 +189,7 @@ impl Voice {
             "Listening"
         };
         let words = ui.painter().text(
-            bar.left_center() + egui::vec2(22.0, 0.0),
+            bar.left_center() + egui::vec2(theme::PAD, 0.0),
             egui::Align2::LEFT_CENTER,
             text,
             theme::regular(18.0),
@@ -201,7 +198,7 @@ impl Voice {
         if !transcribing {
             let wave = egui::Rect::from_min_max(
                 egui::pos2(words.right() + 18.0, bar.center().y - 14.0),
-                egui::pos2(end.left() - 8.0, bar.center().y + 14.0),
+                egui::pos2(end.left() - 14.0, bar.center().y + 14.0),
             );
             sound(ui, wave, level, started.elapsed().as_secs_f32());
         }
@@ -222,15 +219,15 @@ impl Voice {
     }
 }
 
-/// Small round-ended columns that grow with the loudness.
+/// Small columns that grow with the loudness.
 fn sound(ui: &egui::Ui, bar: egui::Rect, level: f32, t: f32) {
     const STEP: f32 = 7.0;
     for i in 0..(bar.width() / STEP) as usize {
         let wave = 0.55 + 0.45 * (t * 9.0 + i as f32 * 1.7).sin() * (i as f32 * 0.9).cos();
-        let h = (bar.height() * (level * 1.6).min(1.0) * wave).max(3.0);
+        let h = (bar.height() * (level * 1.6).min(1.0) * wave).max(4.0);
         let c = egui::pos2(bar.left() + 1.5 + i as f32 * STEP, bar.center().y);
-        let r = egui::Rect::from_center_size(c, egui::vec2(3.0, h));
-        ui.painter().rect_filled(r, 1.5, egui::Color32::WHITE);
+        let r = egui::Rect::from_center_size(c, egui::vec2(4.0, h));
+        ui.painter().rect_filled(r, 0.0, egui::Color32::WHITE);
     }
 }
 

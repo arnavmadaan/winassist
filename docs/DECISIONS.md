@@ -469,3 +469,17 @@ weight. Things people must answer now always appear where they already look.
 everyone knows (microphone, send, back).
 **Cost:** pop-up tests that click by position had to move again. The exe is
 smaller: no wall texture.
+
+## ADR-060 · Blocks with depth, on the one-bar layout (2026-12-24)
+**Choice:** the layout and wording of ADR-059 with the material of ADR-058:
+concrete, joints, square corners, heavy wide type, and the painted line from a
+request to its answer. Blocks that can be pressed stand out, text boxes are
+hollow, both lit from the upper left like the new logo. Replaces the look of
+ADR-059 and ADR-058; how things work stays as in ADR-059.
+**Why:** the minimal look was easy to use but plain, and the first concrete look
+had character but was hard to scan. Depth adds character and also says what can
+be pressed.
+**Rejected:** soft shadows and gradients (they fight the square shapes), depth on
+text and on things that only inform, and drawing the logo in code (a rendered
+logo needs its own small sizes).
+**Cost:** the wall texture and wide typeface are back in the exe.
