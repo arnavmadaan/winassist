@@ -1,0 +1,101 @@
+Switch to the window to inspect… (0 s)
+{
+  "hwnd": 328212,
+  "pid": 820,
+  "process_name": "notepad.exe",
+  "exe_path": "C:\\Windows\\System32\\notepad.exe",
+  "title": "sky-note.txt - Notepad",
+  "rect": {
+    "x": 33,
+    "y": 26,
+    "w": 754,
+    "h": 512
+  },
+  "elevated": false,
+  "app_kind": {
+    "kind": "win32"
+  }
+}
+context (23 ms): {
+  "window": {
+    "hwnd": 328212,
+    "pid": 820,
+    "process_name": "notepad.exe",
+    "exe_path": "C:\\Windows\\System32\\notepad.exe",
+    "title": "sky-note.txt - Notepad",
+    "rect": {
+      "x": 33,
+      "y": 26,
+      "w": 754,
+      "h": 512
+    },
+    "elevated": false,
+    "app_kind": {
+      "kind": "win32"
+    }
+  },
+  "selection": {
+    "text": "hey can u send me the report by tmrw, thx",
+    "source": "edit_control",
+    "editable": true,
+    "whole_value": true,
+    "truncated": false,
+    "caret_rect": {
+      "x": 366,
+      "y": 77,
+      "w": 1,
+      "h": 18
+    }
+  },
+  "focused": {
+    "kind": "edit",
+    "name": "Text Editor",
+    "automation_id": "15",
+    "rect": {
+      "x": 34,
+      "y": 77,
+      "w": 752,
+      "h": 437
+    },
+    "enabled": true,
+    "focused": true,
+    "offscreen": false,
+    "is_password": false,
+    "read_only": false,
+    "patterns": {}
+  },
+  "blocked": false,
+  "captured_at": "2026-12-24T15:23:01.813434100Z"
+}
+selection: EditControl editable=true whole=true "hey can u send me the report by tmrw, thx"
+snapshot: 27 nodes in 24 ms
+window "sky-note.txt - Notepad" [win32: notepad.exe]
+  e1 edit "Text Editor" value="hey can u send me the report by tmrw, thx" focused
+    e2 scrollbar "Vertical" disabled
+      e3 button "Line up" disabled
+      e4 button "Line down" disabled
+    e5 scrollbar "Horizontal" disabled
+      e6 button "Column left" disabled
+      e7 button "Column right" disabled
+    e8 thumb disabled
+  e9 statusbar "Status Bar"
+    e10 text
+    e11 text "Ln 1, Col 42"
+    e12 text "100%"
+    e13 text "Windows (CRLF)"
+    e14 text "UTF-8"
+  e15 titlebar value="sky-note.txt - Notepad"
+    e16 menubar "System"
+      e17 menuitem "System" expandable
+    e18 button "Minimize"
+    e19 button "Maximize"
+    e20 button "Close"
+  e21 menubar "Application"
+    e22 menuitem "File" expandable
+    e23 menuitem "Edit" expandable
+    e24 menuitem "Format" expandable
+    e25 menuitem "View" expandable
+    e26 menuitem "Help" expandable
+
+screenshot: 754x512 in 24 ms
+
