@@ -12,7 +12,8 @@
 
 **Verified:** unit tests, and Linux runs of the chat (light and dark), first
 start, pairing, pop-up, voice, and the phone page (chat, approvals, screen,
-touch, settings, voice), in windows from 380 to 1280 px wide.
+touch, settings, voice), in windows from 380 to 1280 px wide. All Windows
+checks passed in CI.
 
 **Not verified:** a real phone, Windows 10, high-contrast mode.
 
