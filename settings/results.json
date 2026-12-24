@@ -1,0 +1,177 @@
+[
+  {
+    "check": "read personalisation",
+    "tool": "personalization_get",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "dark mode",
+    "tool": "theme_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "accent colour",
+    "tool": "accent_color_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "bad colour rejected",
+    "tool": "accent_color_set",
+    "expect": "reject",
+    "pass": true,
+    "note": "invalid arguments: 'reddish' is not a hex colour like #0078D4"
+  },
+  {
+    "check": "wallpaper",
+    "tool": "wallpaper_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "wallpaper outside allowed folders rejected",
+    "tool": "wallpaper_set",
+    "expect": "reject",
+    "pass": true,
+    "note": "not allowed: C:\\Windows\\System32\\cmd.exe is outside the folders WinAssist may access. The user can add folders in Settings → Safety."
+  },
+  {
+    "check": "taskbar left + task view off",
+    "tool": "taskbar_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "taskbar auto-hide",
+    "tool": "taskbar_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "taskbar auto-hide off",
+    "tool": "taskbar_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "toggle back to light",
+    "tool": "theme_set",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "volume read",
+    "tool": "volume_get",
+    "expect": "either",
+    "pass": true,
+    "note": "ok"
+  },
+  {
+    "check": "volume set 35",
+    "tool": "volume_set",
+    "expect": "either",
+    "pass": true,
+    "note": "ok"
+  },
+  {
+    "check": "volume out of range rejected",
+    "tool": "volume_set",
+    "expect": "reject",
+    "pass": true,
+    "note": "invalid arguments: level must be between 0 and 100"
+  },
+  {
+    "check": "brightness read",
+    "tool": "brightness_get",
+    "expect": "either",
+    "pass": true,
+    "note": "not supported on this platform: no screen here supports software brightness control (desktop monitors need DDC/CI switched on in their own menu; virtual machines have none)"
+  },
+  {
+    "check": "wifi list",
+    "tool": "wifi_list",
+    "expect": "either",
+    "pass": true,
+    "note": "not supported on this platform: Wi-Fi is not available (WLAN service not running or no adapter): The service has not been started."
+  },
+  {
+    "check": "bluetooth list",
+    "tool": "bluetooth_list",
+    "expect": "either",
+    "pass": true,
+    "note": "ok"
+  },
+  {
+    "check": "bluetooth connect without the device",
+    "tool": "bluetooth_connect",
+    "expect": "either",
+    "pass": true,
+    "note": "not supported on this platform: Bluetooth is not available: Object server is stopping when OLE service contacts it"
+  },
+  {
+    "check": "bluetooth radio",
+    "tool": "radio_set",
+    "expect": "either",
+    "pass": true,
+    "note": "not supported on this platform: this PC has no Bluetooth radio"
+  },
+  {
+    "check": "settings page",
+    "tool": "settings_open",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "open a Start menu app by name",
+    "tool": "app_open",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "unknown app is a clean error",
+    "tool": "app_open",
+    "expect": "either",
+    "pass": true,
+    "note": "no app named 'no such app 123' is installed"
+  },
+  {
+    "check": "schedule a task",
+    "tool": "schedule_create",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "scheduled task is listed",
+    "tool": "schedule_list",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  },
+  {
+    "check": "past one-off task rejected",
+    "tool": "schedule_create",
+    "expect": "reject",
+    "pass": true,
+    "note": "invalid arguments: 2020-01-01 09:00 is in the past"
+  },
+  {
+    "check": "delete scheduled task",
+    "tool": "schedule_delete",
+    "expect": "ok",
+    "pass": true,
+    "note": ""
+  }
+]
