@@ -107,4 +107,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.version }}
-        run: gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "WinAssist $VERSION" --generate-notes
+          SIGNED: ${{ secrets.WINASSIST_SIGN_COMMAND && 'yes' || '' }}
+        run: |
+          echo "Download **WinAssist-Setup-$VERSION.exe** below and open it." > notes.md
+          [ -f dist/latest.json ] || printf '\n**This is a test build. It can'"'"'t update itself:** install later versions by hand from this page. Your settings are kept.\n' >> notes.md
+          [ -n "$SIGNED" ] || printf '\nThe installer is not code-signed yet, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**.\n' >> notes.md
+          args=()
+          case "$VERSION" in *-*) args+=(--prerelease) ;; esac
+          gh release create "v$VERSION" dist/* --draft "${args[@]}" --target "$GITHUB_SHA" --title "WinAssist $VERSION" --notes-file notes.md --generate-notes

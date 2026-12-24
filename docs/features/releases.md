@@ -18,7 +18,11 @@
    **draft** release with the installer, `latest.json`, `latest.json.sig` and
    `SHA256SUMS.txt`.
 4. Read the draft and press **Publish release**. From then on installed copies
-   find it.
+   find it. A version with a suffix, such as `0.2.0-beta.1`, becomes a
+   *pre-release*, which installed copies are not offered.
+
+The Visual C++ runtime is built into the exe (`.cargo/config.toml`), so it
+starts on a PC without the redistributable; packaging fails if that is lost.
 
 ## Setup needed once
 
