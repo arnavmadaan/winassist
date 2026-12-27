@@ -1,4 +1,4 @@
-//! Risk classifier for screen actions (plan §8.2). Portable and table-tested.
+//! Risk classifier for screen actions. Portable and table-tested.
 //!
 //! The classifier looks at the *real* element (role, name, automation id from
 //! the snapshot cache) and the window, never at the model's description of it,

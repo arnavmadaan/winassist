@@ -1,6 +1,6 @@
 //! # assistant-screen
 //!
-//! WinAssist's screen awareness ("Sky", see `docs/plans/sky.md`): a floating
+//! WinAssist's screen awareness ("Sky", see `docs/features/sky.md`): a floating
 //! overlay that knows which app you're in and what you selected, and can act
 //! in that app.
 //!

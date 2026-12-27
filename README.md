@@ -12,10 +12,9 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 |---|---|---|
 | ![chat](docs/images/chat.png) | ![confirm](docs/images/confirm-dialog.png) | ![settings](docs/images/settings.png) |
 
-> Status: **week 4 of 4** (core assistant, Windows settings, phone access, on-screen assistant, streaming replies and an installer). Screenshots are from the Linux dev
-> build driven by a mock model; see [docs/PROGRESS.md](docs/PROGRESS.md).
+> The screenshots above are from the Linux development build, driven by a mock model.
 
-## What it can do (week 1)
+## What it can do
 
 | Area | Tools the model can call |
 |---|---|
@@ -23,10 +22,10 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 | Apps & processes | list processes (CPU/RAM), open apps/files/URLs, end processes |
 | Alarms & reminders | set (once/daily/weekdays/weekly), list, cancel, snooze; toast + in-app pop-up |
 | Task Scheduler | create (once/daily/weekly/at logon), list, delete, run now — sandboxed to a `\WinAssist\` folder |
-| Look & feel (week 2) | wallpaper, light/dark mode, accent colour, taskbar (auto-hide, alignment, search, buttons) |
-| Sound & screen (week 2) | volume/mute, brightness (laptop panel + DDC/CI monitors) |
-| Phone access (week 3) | pair by QR, chat and approve from anywhere (end-to-end encrypted over a Cloudflare tunnel), live screen, [operating any app from the phone](docs/features/phone-control.md) (by asking, by touch, or with Sky), and a Settings screen to change Windows and WinAssist settings from the phone |
-| Wi-Fi & Bluetooth (week 2) | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
+| Look & feel | wallpaper, light/dark mode, accent colour, taskbar (auto-hide, alignment, search, buttons) |
+| Sound & screen | volume/mute, brightness (laptop panel + DDC/CI monitors) |
+| Phone access | pair by QR, chat and approve from anywhere (end-to-end encrypted over a Cloudflare tunnel), live screen, [operating any app from the phone](docs/features/phone-control.md) (by asking, by touch, or with Sky), and a Settings screen to change Windows and WinAssist settings from the phone |
+| Wi-Fi & Bluetooth | list/connect/disconnect Wi-Fi, list/pair/unpair Bluetooth devices, radios on/off, open any Settings page |
 | Voice | **Ctrl+Alt+V** in any app, or the microphone button in the chat and on the phone: speak, pause, done. Uses your DeepSeek, OpenAI or Groq key. See [docs/features/voice.md](docs/features/voice.md) |
 | System | OS, uptime, memory, standard folders |
 | On-screen assistant ("Sky") | **Ctrl+Alt+W** in any app: rewrite/translate/fix the selected text and replace it in place, ask about the window, or let the agent click, type, drag and draw through UI Automation and the real mouse (from the main chat too), with approvals for anything consequential. See [docs/features/sky.md](docs/features/sky.md) |
@@ -35,8 +34,8 @@ Claude, or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter).
 
 Replies stream in word by word, WinAssist runs as a single tray instance,
 can start quietly when you sign in, and ships as a per-user installer (no
-admin rights). See [docs/features/desktop-polish.md](docs/features/desktop-polish.md)
-and [docs/ROADMAP.md](docs/ROADMAP.md).
+admin rights). See
+[docs/features/desktop-polish.md](docs/features/desktop-polish.md).
 
 ## Quick start
 
@@ -75,7 +74,7 @@ instructions, cross-compiling from Linux, and the headless CLI are in
   only touch their own folder; system processes can't be killed.
 
 Read more: [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) ·
-[Security](docs/SECURITY.md) · [Features](docs/features/) · [Research](docs/research/)
+[Security](docs/SECURITY.md) · [Features](docs/features/)
 
 ## Repository layout
 
@@ -87,7 +86,7 @@ crates/
   assistant-screen/  on-screen assistant: reads and controls app windows
   assistant-update/  signed update feed and the release signing tool
   assistant-app/     the Windows app: egui window, tray, Credential Manager, toasts
-docs/                architecture, decisions, setup, security, per-feature docs, progress log
+docs/                architecture, decisions, setup, security, per-feature docs
 ```
 
 ## Privacy and code signing

@@ -45,8 +45,8 @@ web page, a process name). The guard rails are in code, not in the prompt.
 ## On-screen assistant
 
 The overlay and screen tools read other apps' windows and can act in them, so
-everything on screen is treated as untrusted input. Design: [features/sky.md](features/sky.md),
-[plans/sky.md](plans/sky.md) §8.
+everything on screen is treated as untrusted input. Design:
+[features/sky.md](features/sky.md).
 
 | Threat | Mitigation |
 |---|---|
@@ -62,7 +62,7 @@ everything on screen is treated as untrusted input. Design: [features/sky.md](fe
 | Dangerous key chords | Win+L and Ctrl+Alt+Del are refused; Alt+F4, any Win combination and Ctrl+Shift+Esc need approval. |
 | Clipboard leakage | The Ctrl+C fallback saves and restores the whole clipboard and marks its transient data as excluded from clipboard history and cloud clipboard. Edit controls are read with `EM_GETSEL` first so the clipboard isn't touched. |
 
-## Installer and start-up (week 4)
+## Installer and start-up
 
 * Installs per user without admin rights, so the installer can't touch
   system-wide settings or other users. Start at login is a per-user Run value

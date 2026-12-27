@@ -107,7 +107,7 @@ main thread (winit/egui)                 tokio runtime (2 workers)
   `ui/chat.rs`, `ui/settings.rs` and `overlay.rs` and use only those controls.
   `markdown` draws replies. See [features/look.md](features/look.md).
 
-## assistant-remote (week 3)
+## assistant-remote
 
 ```
 phone (PWA, tweetnacl) ⇄ tunnel ⇄ server (axum /ws) ⇄ Hub ⇄ app bridge ⇄ worker/agent
@@ -125,11 +125,11 @@ phone (PWA, tweetnacl) ⇄ tunnel ⇄ server (axum /ws) ⇄ Hub ⇄ app bridge �
 | `tunnel` | Cloudflare quick tunnel (pinned, hash-checked `cloudflared`) or LAN address |
 | `winscreen` | GDI capture of one monitor with cursor; phone input through `assistant-screen`'s `SendInput` code (Windows only) |
 
-## Where future weeks plug in
+## How the larger features plug in
 
-* **Week 2 settings tools** (done): new modules in `assistant-tools`, see
+* **Settings tools**: modules in `assistant-tools`, see
   [features/settings.md](features/settings.md).
-* **Week 3 phone access** (done): `assistant-remote` plus
+* **Phone access**: `assistant-remote` plus
   `assistant-app/src/remote.rs`; see [features/remote.md](features/remote.md).
   The agent and tools did not change: `UiSink` mirrors chat events to the
   `Hub`, and `HubConfirmer` sends each approval to the desktop dialog and all

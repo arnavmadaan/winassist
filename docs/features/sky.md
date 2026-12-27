@@ -10,9 +10,6 @@ on **Let it use the app**. The main chat can operate apps in the same way: try
 
 ![Overlay over the mock mail app](../screenshots/sky/01-overlay.png)
 
-The design and phase plan are in [plans/sky.md](../plans/sky.md); the
-background research is in [research/sky.md](../research/sky.md).
-
 ## Using it
 
 | You want to | Do this |
@@ -142,9 +139,8 @@ ScreenBackend (Windows: UI Automation via `uiautomation`, SendInput, PrintWindow
   `ui-screenshots` branch.
 - `tools/ui-smoke/paint.ps1` draws in Paint on Windows CI, from the main chat
   and from the pop-up. Screenshots land on `ui-screenshots-mouse`.
-- Manual matrix: [TESTING-ON-WINDOWS.md](../TESTING-ON-WINDOWS.md#on-screen-assistant).
 
-## Known limits and differences from the plan
+## Known limits
 
 - The overlay is an *immediate* viewport created on each summon instead of a
   hidden deferred one; with eframe 0.38 this avoids keeping a second window

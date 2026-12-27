@@ -449,8 +449,7 @@ impl ProviderKind {
             Self::Custom => "http://localhost:11434/v1",
         }
     }
-    /// Default model. Verified against provider docs on 2026-12-22; see
-    /// docs/research/llm-providers.md.
+    /// Default model. Verified against provider docs on 2026-12-22.
     pub fn default_model(self) -> &'static str {
         match self {
             Self::DeepSeek => "deepseek-flash",

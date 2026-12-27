@@ -1,4 +1,4 @@
-# Feature: phone access (week 3)
+# Feature: phone access
 
 Use WinAssist from your phone, from anywhere: chat with it, approve or deny
 its actions, and watch (optionally control) the PC screen. Pair once by

@@ -49,7 +49,7 @@ WINASSIST_PROVIDER=anthropic WINASSIST_ANTHROPIC_API_KEY=... cargo run -p assist
 ```
 Risky actions are confirmed with y/N on stdin.
 
-## Develop from Linux (how week 1 was built)
+## Develop from Linux
 
 ```bash
 rustup target add x86_64-pc-windows-gnu

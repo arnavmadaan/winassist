@@ -1,4 +1,4 @@
-//! The screen tools the model can call (plan §6). They are portable: all
+//! The screen tools the model can call. They are portable: all
 //! platform work goes through `ctx.screen` (a [`ScreenBackend`]).
 //!
 //! * Read: `screen_context`, `screen_snapshot`, `screen_find`,

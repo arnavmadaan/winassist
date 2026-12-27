@@ -23,9 +23,9 @@ or the same UI on desktop and phone.
 **Choice:** one `LlmProvider` trait. `OpenAiCompatProvider` (DeepSeek, OpenAI,
 custom) and `AnthropicProvider` (raw HTTP; there is no official Rust SDK).
 Default `deepseek-flash` with thinking **off** for speed.
-**Why:** Arnav asked for the newer, fast DeepSeek models; BYOK means users pick.
+**Why:** the newer DeepSeek models are fast and cheap; BYOK means users pick.
 DeepSeek's API is OpenAI-compatible, so one client covers three backends.
-Verified details are in [research/llm-providers.md](research/llm-providers.md).
+Details: [features/llm-providers.md](features/llm-providers.md).
 **Revisit if:** we add streaming (planned) or OpenAI requires its Responses API.
 
 ## ADR-004 · Non-streaming responses in week 1 (2026-12-15)

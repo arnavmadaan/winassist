@@ -4,7 +4,7 @@
 //! This module is portable and has no Windows code. The real backend (UI
 //! Automation, clipboard, `SendInput`, `PrintWindow`) lives in the
 //! `assistant-screen` crate behind `#[cfg(windows)]`, next to a `MockBackend`
-//! used by tests on any OS. See `docs/plans/sky.md` §4.
+//! used by tests on any OS. See `docs/features/sky.md`.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-//! Quick actions (plan §5.3): one LLM call, no tools, text in → text out.
+//! Quick actions: one LLM call, no tools, text in → text out.
 //!
 //! The selection is sent with a fixed instruction; the reply is the
 //! replacement text only. A free-form prompt over a selection uses a tiny JSON

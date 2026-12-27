@@ -1,4 +1,4 @@
-# Feature: Windows settings (week 2)
+# Feature: Windows settings
 
 WinAssist changes the same per-user settings the Settings app changes, through
 documented Windows APIs, then tells Explorer and apps to repaint

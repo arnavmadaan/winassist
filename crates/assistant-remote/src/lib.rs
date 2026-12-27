@@ -1,9 +1,8 @@
 //! # assistant-remote
 //!
-//! Remote access for WinAssist (week 3): pair a phone by QR code, talk to it
+//! Remote access for WinAssist: pair a phone by QR code, talk to it
 //! over an end-to-end encrypted channel, route chat and approvals to it, and
-//! stream the screen. See `docs/plans/week3-remote.md` and
-//! `docs/features/remote.md`.
+//! stream the screen. See `docs/features/remote.md`.
 
 pub mod crypto;
 pub mod hub;

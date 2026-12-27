@@ -1,4 +1,4 @@
-# Streaming, single instance, start at login and installer (week 4)
+# Streaming, single instance, start at login and installer
 
 ## Streaming replies
 Replies appear word by word in the desktop chat, the Sky overlay and the
@@ -55,4 +55,4 @@ iscc /DAppVersion=0.1.0 installer\winassist.iss   # → target\installer\
 
 CI builds it on every run and uploads it as the `winassist-installer`
 artifact. The installer is not code-signed yet, so SmartScreen will warn on
-first run (see ROADMAP).
+first run.
