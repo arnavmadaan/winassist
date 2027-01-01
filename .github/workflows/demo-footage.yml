@@ -1,0 +1,93 @@
+# Films the scenes of the demo video on Windows (tools/demo-video). Runs only
+# by hand, or when its own files change on the branch the video is made on.
+name: Demo footage (Windows)
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-da4mwt]
+    paths: [tools/demo-video/film.ps1, tools/demo-video/stage.ps1, tools/demo-video/model.py, tools/demo-video/phone.cjs, tools/demo-video/takes.json, .github/workflows/demo-footage.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      kit: ${{ steps.t.outputs.kit }}
+      takes: ${{ steps.t.outputs.takes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        shell: bash
+        run: |
+          echo "takes=$(jq -c .takes tools/demo-video/takes.json | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          echo "kit=$(jq -r .kit tools/demo-video/takes.json | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.t.outputs.kit == ''
+      - uses: Swatinem/rust-cache@v2
+        if: steps.t.outputs.kit == ''
+        with:
+          key: demo
+          save-if: true
+      # Debug assertions only switch on the hook that writes the pairing link to a file.
+      - run: cargo build --release -p assistant-app
+        if: steps.t.outputs.kit == ''
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          WINASSIST_BUILD_VERSION: 0.2.0-beta.5
+      - shell: pwsh
+        if: steps.t.outputs.kit == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          foreach ($d in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") { if (Test-Path "mesa\x64\$d") { Copy-Item "mesa\x64\$d" target\release\ } }
+          gh release download -R BtbN/FFmpeg-Builds latest --pattern "ffmpeg-master-latest-win64-gpl.zip" --output ff.zip
+          7z x ff.zip -offmpeg | Out-Null
+          mkdir kit; Copy-Item target\release\winassist.exe, target\release\*.dll kit; Copy-Item (Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe) kit
+      - uses: actions/upload-artifact@v4
+        if: steps.t.outputs.kit == ''
+        with: { name: kit, path: kit }
+  film:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        take: ${{ fromJson(needs.build.outputs.takes) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kit, path: target/release, run-id: "${{ needs.build.outputs.kit || github.run_id }}", github-token: "${{ github.token }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - shell: pwsh
+        run: |
+          mkdir ffmpeg; Move-Item target\release\ffmpeg.exe ffmpeg
+          pip install --quiet pillow
+          if ("${{ matrix.take }}" -eq "phone") { Push-Location tools\demo-video; npm install --no-audit --no-fund --no-save playwright@1 | Out-Null; npx playwright install chromium | Out-Null; Pop-Location }
+      - shell: pwsh
+        timeout-minutes: 15
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./tools/demo-video/film.ps1 ${{ matrix.take }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "take-${{ matrix.take }}", path: footage }
+  # Puts the clips on this branch, so the video can be edited from there.
+  keep:
+    needs: [build, film]
+    if: always() && needs.build.result != 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.ref_name }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: take-*, path: footage, merge-multiple: true }
+      - run: |
+          if [ -d footage/phone ]; then tar -cf footage/phone.tar -C footage phone && rm -r footage/phone; fi
+          ls -la footage; git add -f footage
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Demo footage from run $GITHUB_RUN_ID" && git push origin HEAD:${{ github.ref_name }}
